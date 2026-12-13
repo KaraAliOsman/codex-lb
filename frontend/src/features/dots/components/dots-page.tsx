@@ -4,7 +4,6 @@ import {
   Check,
   Copy,
   ExternalLink,
-  KeyRound,
   Layers,
   Link2,
   Loader2,
@@ -58,6 +57,13 @@ type DotsOverview = {
     publicBaseUrl: string;
     ownerKey: string;
     apiKey: string;
+  };
+  tunnel: {
+    available: boolean;
+    running: boolean;
+    starting: boolean;
+    publicUrl: string | null;
+    error: string | null;
   };
   summary: {
     totalSlots: number;
@@ -242,6 +248,8 @@ export function DotsPage() {
   const [loading, setLoading] = useState(true);
   const [publicUrlInput, setPublicUrlInput] = useState("");
   const [showTunnelBar, setShowTunnelBar] = useState(false);
+  const [tunnelBusy, setTunnelBusy] = useState(false);
+  const [showManualOAuth, setShowManualOAuth] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
   const [setupSlotKey, setSetupSlotKey] = useState<string | null>(null);
   const [redirectUriDraft, setRedirectUriDraft] = useState("");
@@ -305,6 +313,23 @@ export function DotsPage() {
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length, target]);
+
+  const handleToggleTunnel = async () => {
+    setTunnelBusy(true);
+    try {
+      const running = overview?.tunnel?.running;
+      const ov = await dotsFetch<DotsOverview>(running ? "/api/dots/tunnel/stop" : "/api/dots/tunnel/start", {
+        method: "POST",
+      });
+      setOverview(ov);
+      if (ov.config.publicBaseUrl) setPublicUrlInput(ov.config.publicBaseUrl);
+      toast.success(running ? "Túnel apagado" : `Túnel listo: ${ov.config.publicBaseUrl}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "No se pudo iniciar el túnel");
+    } finally {
+      setTunnelBusy(false);
+    }
+  };
 
   const handleSavePublicUrl = async () => {
     setSavingConfig(true);
@@ -431,28 +456,25 @@ export function DotsPage() {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setShowTunnelBar((v) => !v)}
+            onClick={() => void handleToggleTunnel()}
+            disabled={tunnelBusy}
             className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
-              overview?.config.publicBaseUrl
-                ? "bg-card hover:bg-muted"
-                : "border-amber-500/40 bg-amber-500/10 text-amber-500"
+              overview?.tunnel?.running
+                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500/20"
+                : "bg-primary text-primary-foreground border-transparent hover:opacity-90"
             }`}
           >
-            <Link2 className="h-3.5 w-3.5" />
-            {overview?.config.publicBaseUrl ? "Túnel HTTPS listo" : "Configurar Túnel HTTPS"}
+            {tunnelBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
+            {overview?.tunnel?.running ? "Túnel activo" : "Encender Túnel (1 clic)"}
           </button>
           <button
             type="button"
-            onClick={() => {
-              if (overview?.config.ownerKey) {
-                void navigator.clipboard.writeText(overview.config.ownerKey);
-                toast.success("Owner Key copiada");
-              }
-            }}
-            className="inline-flex items-center gap-1.5 rounded-lg border bg-card px-3 py-1.5 text-xs font-medium hover:bg-muted"
+            onClick={() => setShowTunnelBar((v) => !v)}
+            className="inline-flex items-center gap-1.5 rounded-lg border bg-card px-2.5 py-1.5 text-xs font-medium hover:bg-muted"
+            title="Usar URL manual (ngrok / dominio propio)"
           >
-            <KeyRound className="h-3.5 w-3.5" />
-            Owner Key
+            <Link2 className="h-3.5 w-3.5" />
+            URL
           </button>
           <button
             type="button"
@@ -864,43 +886,68 @@ export function DotsPage() {
               </div>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
-              <CopyRow label="1. MCP URL" value={activeSetupSlot.mcpUrl} />
-              <CopyRow label="2. Client ID (OAuth predefined, auth=none, sin secret)" value={activeSetupSlot.clientId} />
-              <CopyRow label="3. Authorization URL" value={activeSetupSlot.authorizeUrl} />
-              <CopyRow label="4. Token URL" value={activeSetupSlot.tokenUrl} />
-              <CopyRow label="5. Scopes" value={activeSetupSlot.scopes} />
-              <CopyRow label="6. Owner Key (para aprobar el consentimiento)" value={overview.config.ownerKey} />
-            </div>
-
-            <div className="mt-3 space-y-3">
-              <div className="space-y-1">
-                <div className="text-[11px] font-medium text-muted-foreground">
-                  Callback / Redirect URI (se guarda automáticamente al conectar, o pégalo aquí)
-                </div>
-                <div className="flex gap-2">
-                  <input
-                    type="url"
-                    value={redirectUriDraft}
-                    onChange={(e) => setRedirectUriDraft(e.target.value)}
-                    placeholder="https://chatgpt.com/connector_platform_oauth_redirect"
-                    className="flex-1 rounded-lg border bg-background px-2.5 py-1.5 font-mono text-xs outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => void handleSaveSlot(activeSetupSlot.slotKey)}
-                    className="rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90"
-                  >
-                    Guardar
-                  </button>
-                </div>
+            {!overview.config.publicBaseUrl && (
+              <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3">
+                <span className="text-xs text-amber-500">
+                  Primero enciende el túnel HTTPS automático con 1 clic para generar la URL de este Dot.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleToggleTunnel()}
+                  disabled={tunnelBusy}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground"
+                >
+                  {tunnelBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
+                  Encender Túnel
+                </button>
               </div>
+            )}
 
+            <div className="space-y-3">
               <CopyRow
-                label="7. Pega este prompt 1 vez en el chat del Dot para activar la suscripción"
+                label="Paso 1 — Pega esta única URL en chatgpt.com/plugins (OAuth automático, solo dale Aprobar)"
+                value={activeSetupSlot.mcpUrl}
+              />
+              <CopyRow
+                label="Paso 2 — Pega esta frase 1 vez en el chat de tu Dot para activarlo aquí"
                 value={activeSetupSlot.subscribePrompt}
                 mono={false}
               />
+
+              <button
+                type="button"
+                onClick={() => setShowManualOAuth((v) => !v)}
+                className="text-[11px] font-medium text-muted-foreground underline-offset-2 hover:underline"
+              >
+                {showManualOAuth ? "Ocultar campos OAuth manuales" : "Mostrar campos OAuth manuales (solo si ChatGPT los pide)"}
+              </button>
+
+              {showManualOAuth && (
+                <div className="space-y-3 rounded-xl border bg-muted/20 p-3">
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    <CopyRow label="Client ID (auth=none, sin secret)" value={activeSetupSlot.clientId} />
+                    <CopyRow label="Scopes" value={activeSetupSlot.scopes} />
+                    <CopyRow label="Authorization URL" value={activeSetupSlot.authorizeUrl} />
+                    <CopyRow label="Token URL" value={activeSetupSlot.tokenUrl} />
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      type="url"
+                      value={redirectUriDraft}
+                      onChange={(e) => setRedirectUriDraft(e.target.value)}
+                      placeholder="Callback URI (opcional, se auto-captura)"
+                      className="flex-1 rounded-lg border bg-background px-2.5 py-1.5 font-mono text-xs outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleSaveSlot(activeSetupSlot.slotKey)}
+                      className="rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90"
+                    >
+                      Guardar
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>

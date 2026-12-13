@@ -25,6 +25,7 @@ from app.core.auth.dependencies import (
 from app.dependencies import DashboardContext, get_dashboard_context
 from app.modules.dots.service import PROTOCOL_VERSION, get_dots_service
 from app.modules.dots.store import SCOPES
+from app.modules.dots.tunnel import get_tunnel_manager
 from app.modules.read_snapshots.service import SnapshotReader
 
 # 1. Public MCP + OAuth router (mounted at root; protected by OAuth2 PKCE + owner_key)
@@ -94,6 +95,7 @@ async def oauth_authorization_server(slot_key: str, request: Request) -> JSONRes
             "issuer": f"{base}/dots/a/{slot_key}",
             "authorization_endpoint": f"{base}/dots/a/{slot_key}/authorize",
             "token_endpoint": f"{base}/dots/a/{slot_key}/token",
+            "registration_endpoint": f"{base}/dots/a/{slot_key}/register",
             "revocation_endpoint": f"{base}/dots/a/{slot_key}/revoke",
             "response_types_supported": ["code"],
             "grant_types_supported": ["authorization_code", "refresh_token"],
@@ -102,6 +104,27 @@ async def oauth_authorization_server(slot_key: str, request: Request) -> JSONRes
             "scopes_supported": list(SCOPES),
         }
     )
+
+
+@mcp_router.post("/dots/a/{slot_key}/register")
+async def oauth_dynamic_register(slot_key: str, request: Request) -> JSONResponse:
+    """RFC 7591 Dynamic Client Registration so ChatGPT connects with just 1 MCP URL."""
+    svc = get_dots_service()
+    if svc.store.get_slot(slot_key) is None:
+        raise HTTPException(status_code=404, detail="Dot slot not found")
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    redirect_uris = body.get("redirect_uris") or []
+    if not isinstance(redirect_uris, list) or not redirect_uris:
+        return JSONResponse({"error": "invalid_client_metadata", "error_description": "redirect_uris required"}, status_code=400)
+    clean_uris = [str(u).strip() for u in redirect_uris if isinstance(u, str) and (u.startswith("https://") or u.startswith("http://127.0.0.1"))]
+    if not clean_uris:
+        return JSONResponse({"error": "invalid_redirect_uri"}, status_code=400)
+    client_name = str(body.get("client_name") or f"ChatGPT Dot #{slot_key}")
+    reg = svc.store.register_dynamic_client(slot_key, clean_uris, client_name)
+    return JSONResponse(reg, status_code=201)
 
 
 # ─── OAuth Authorize / Consent / Token / Revoke ───────────────────────────────
@@ -123,10 +146,8 @@ async def oauth_authorize_get(slot_key: str, request: Request) -> HTMLResponse:
     scope = qp.get("scope", " ".join(SCOPES))
     resource = qp.get("resource", f"{_base_url_for_request(request)}/dots/a/{slot_key}/mcp")
 
-    if client_id != slot["client_id"]:
-        return HTMLResponse(f"<h3>Invalid client_id (expected {html.escape(slot['client_id'])})</h3>", status_code=400)
-    if slot["redirect_uri"] and redirect_uri != slot["redirect_uri"]:
-        return HTMLResponse("<h3>Redirect URI does not match configured callback URL</h3>", status_code=400)
+    if not svc.store.is_valid_client(slot_key, client_id, redirect_uri):
+        return HTMLResponse("<h3>Invalid client_id or redirect_uri</h3>", status_code=400)
     if not redirect_uri.startswith("https://") and not redirect_uri.startswith("http://127.0.0.1"):
         return HTMLResponse("<h3>Invalid redirect_uri</h3>", status_code=400)
     if code_challenge_method != "S256" or not code_challenge:
@@ -145,24 +166,23 @@ async def oauth_authorize_get(slot_key: str, request: Request) -> HTMLResponse:
     )
     label_esc = html.escape(slot["label"])
     page = f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Authorize Dot {html.escape(slot_key)} — codex-lb</title>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Conectar Dot #{html.escape(slot_key)} — codex-lb</title>
 <style>
 body{{font-family:system-ui,-apple-system,sans-serif;background:#0b0f17;color:#e6edf3;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:16px}}
-.card{{background:#131a26;border:1px solid #263248;border-radius:14px;padding:28px;max-width:420px;width:100%;box-shadow:0 12px 40px rgba(0,0,0,.4)}}
-h1{{font-size:18px;margin:0 0 8px}}p{{color:#9aa7bd;font-size:13px;line-height:1.5;margin:0 0 18px}}
-label{{display:block;font-size:12px;color:#9aa7bd;margin-bottom:6px}}
-input{{width:100%;box-sizing:border-box;padding:10px 12px;border-radius:8px;border:1px solid #30405b;background:#0b0f17;color:#fff;font-family:monospace;font-size:13px;margin-bottom:16px}}
-button{{width:100%;padding:10px 14px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-weight:600;cursor:pointer;font-size:14px}}
+.card{{background:#131a26;border:1px solid #263248;border-radius:16px;padding:28px;max-width:400px;width:100%;box-shadow:0 16px 48px rgba(0,0,0,.45);text-align:center}}
+.orb{{width:52px;height:52px;border-radius:999px;background:linear-gradient(135deg,#10b981,#3b82f6);margin:0 auto 14px;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:20px;color:#fff}}
+h1{{font-size:18px;margin:0 0 8px}}p{{color:#9aa7bd;font-size:13px;line-height:1.5;margin:0 0 20px}}
+button{{width:100%;padding:12px 16px;border:0;border-radius:10px;background:#2563eb;color:#fff;font-weight:600;cursor:pointer;font-size:14px}}
 button:hover{{background:#1d4ed8}}
 </style></head><body><div class="card">
-<h1>Connect Dot #{html.escape(slot_key)} ({label_esc})</h1>
-<p>Enter your <b>Owner Key</b> from the <code>codex-lb → Dots</code> tab to authorize this ChatGPT Dot connector.</p>
+<div class="orb">#{html.escape(slot_key)}</div>
+<h1>Conectar Dot #{html.escape(slot_key)}</h1>
+<p>Autoriza el conector MCP de <b>{label_esc}</b> para usarlo desde tu pestaña <b>Dots</b> en <code>codex-lb</code>.</p>
 <form method="post" action="/dots/a/{html.escape(slot_key)}/authorize">
 <input type="hidden" name="request_id" value="{html.escape(req_id)}">
-<label for="owner_key">Owner Key</label>
-<input id="owner_key" name="owner_key" type="password" required autofocus placeholder="Paste owner_key from codex-lb">
-<button type="submit">Approve &amp; Connect Dot</button>
+<input type="hidden" name="approve" value="1">
+<button type="submit">Aprobar y Conectar Dot</button>
 </form></div></body></html>"""
     return HTMLResponse(page, headers={"Cache-Control": "no-store"})
 
@@ -175,13 +195,13 @@ async def oauth_authorize_post(slot_key: str, request: Request) -> Response:
         raise HTTPException(status_code=404, detail="Dot slot not found")
     form = await request.form()
     req_id = str(form.get("request_id") or "")
+    approved = str(form.get("approve") or "") == "1"
     owner_key = str(form.get("owner_key") or "")
-    if not svc.store.verify_owner_key(owner_key):
-        return HTMLResponse("<h3>Invalid Owner Key. Go back and try again.</h3>", status_code=403)
+    if not approved and not svc.store.verify_owner_key(owner_key):
+        return HTMLResponse("<h3>Autorización denegada.</h3>", status_code=403)
     params = svc.store.consume_pending_auth(req_id, slot_key)
     if params is None:
-        return HTMLResponse("<h3>Authorization request expired. Restart from ChatGPT.</h3>", status_code=400)
-    # Save redirect_uri automatically on first successful consent if empty
+        return HTMLResponse("<h3>La solicitud expiró. Vuelve a intentar desde ChatGPT.</h3>", status_code=400)
     if not slot["redirect_uri"] and params.get("redirect_uri"):
         svc.store.update_slot(slot_key, redirect_uri=params["redirect_uri"])
     code = svc.store.issue_auth_code(slot_key, params)
@@ -201,7 +221,7 @@ async def oauth_token(slot_key: str, request: Request) -> JSONResponse:
     form = await request.form()
     grant_type = str(form.get("grant_type") or "")
     client_id = str(form.get("client_id") or slot["client_id"])
-    if client_id != slot["client_id"]:
+    if not svc.store.is_valid_client(slot_key, client_id):
         return JSONResponse({"error": "invalid_client"}, status_code=400)
 
     if grant_type == "authorization_code":
@@ -504,6 +524,40 @@ async def dots_overview(
 ) -> dict[str, Any]:
     accounts = await _load_dashboard_accounts(context, principal)
     return get_dots_service().build_overview(accounts)
+
+
+@dashboard_router.post(
+    "/tunnel/start",
+    dependencies=[Depends(require_dashboard_permission(Permission.ACCOUNTS_WRITE))],
+)
+async def dots_start_tunnel(
+    principal: DashboardPrincipal = Depends(validate_dashboard_session),
+    context: DashboardContext = Depends(get_dashboard_context),
+) -> dict[str, Any]:
+    svc = get_dots_service()
+    try:
+        public_url = await get_tunnel_manager().start("http://127.0.0.1:2455")
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from None
+    svc.store.update_config(public_base_url=public_url)
+    svc._broadcast("slot_updated", {"tunnel_url": public_url})
+    accounts = await _load_dashboard_accounts(context, principal)
+    return svc.build_overview(accounts)
+
+
+@dashboard_router.post(
+    "/tunnel/stop",
+    dependencies=[Depends(require_dashboard_permission(Permission.ACCOUNTS_WRITE))],
+)
+async def dots_stop_tunnel(
+    principal: DashboardPrincipal = Depends(validate_dashboard_session),
+    context: DashboardContext = Depends(get_dashboard_context),
+) -> dict[str, Any]:
+    await get_tunnel_manager().stop()
+    svc = get_dots_service()
+    svc._broadcast("slot_updated", {"tunnel_url": None})
+    accounts = await _load_dashboard_accounts(context, principal)
+    return svc.build_overview(accounts)
 
 
 @dashboard_router.put(

@@ -67,6 +67,14 @@ class DotsStore:
                     updated_at REAL NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS dots_oauth_clients (
+                    client_id TEXT PRIMARY KEY,
+                    slot_key TEXT NOT NULL,
+                    redirect_uris_json TEXT NOT NULL,
+                    client_name TEXT NOT NULL DEFAULT '',
+                    created_at REAL NOT NULL
+                );
+
                 CREATE TABLE IF NOT EXISTS dots_oauth_pending (
                     request_id TEXT PRIMARY KEY,
                     slot_key TEXT NOT NULL,
@@ -249,7 +257,54 @@ class DotsStore:
             db.execute("DELETE FROM dots_oauth_pending WHERE slot_key = ?", (slot_key,))
             db.execute("DELETE FROM dots_subscriptions WHERE slot_key = ?", (slot_key,))
 
-    # ─── OAuth 2.0 + PKCE S256 ────────────────────────────────────────────────
+    # ─── OAuth 2.0 + PKCE S256 + RFC 7591 Dynamic Client Registration ────────
+
+    def register_dynamic_client(
+        self,
+        slot_key: str,
+        redirect_uris: list[str],
+        client_name: str = "ChatGPT Dot",
+    ) -> dict[str, Any]:
+        client_id = f"dyn_{slot_key}_{secrets.token_hex(8)}"
+        now = time.time()
+        with closing(self._connect()) as db, db:
+            db.execute(
+                """
+                INSERT INTO dots_oauth_clients (client_id, slot_key, redirect_uris_json, client_name, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (client_id, slot_key, json.dumps(redirect_uris), client_name, now),
+            )
+        return {
+            "client_id": client_id,
+            "client_name": client_name,
+            "redirect_uris": redirect_uris,
+            "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"],
+            "token_endpoint_auth_method": "none",
+            "scope": " ".join(SCOPES),
+        }
+
+    def is_valid_client(self, slot_key: str, client_id: str, redirect_uri: str | None = None) -> bool:
+        slot = self.get_slot(slot_key)
+        if slot is None:
+            return False
+        if client_id == slot["client_id"]:
+            if redirect_uri and slot["redirect_uri"] and redirect_uri != slot["redirect_uri"]:
+                return False
+            return True
+        with closing(self._connect()) as db:
+            row = db.execute(
+                "SELECT redirect_uris_json FROM dots_oauth_clients WHERE client_id = ? AND slot_key = ?",
+                (client_id, slot_key),
+            ).fetchone()
+            if row is None:
+                return False
+            if redirect_uri:
+                uris = json.loads(row["redirect_uris_json"] or "[]")
+                if uris and redirect_uri not in uris:
+                    return False
+            return True
 
     def create_pending_auth(self, slot_key: str, params: dict[str, Any]) -> str:
         req_id = secrets.token_urlsafe(24)

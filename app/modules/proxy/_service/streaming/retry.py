@@ -2203,6 +2203,28 @@ class _StreamingRetryMixin:
                         yield UnattemptedSelectorEvent(line) if selector_proof_unattempted else line
                         return
                     if (
+                        preferred_account_id is not None
+                        and payload.previous_response_id is None
+                        and rewritten_file_account_id is None
+                        and selection.error_code != "continuity_owner_conflict"
+                    ):
+                        # Preferred/sticky account is rate-limited or unavailable on a
+                        # self-contained full-history request: fail over immediately to
+                        # another healthy account instead of returning usage_limit_reached.
+                        excluded_account_ids.add(preferred_account_id)
+                        headers = {k: v for k, v in headers.items() if k.lower() != "x-codex-turn-state"}
+                        if verified_fresh_replay_payload is not None:
+                            payload = verified_fresh_replay_payload
+                            verified_fresh_replay_payload = None
+                        preferred_account_id = None
+                        require_preferred_account = False
+                        affinity = replace(affinity, reallocate_sticky=True)
+                        logger.info(
+                            "preferred_account_failover request_id=%s outcome=reallocate_to_healthy_account",
+                            request_id,
+                        )
+                        continue
+                    if (
                         require_preferred_account
                         and preferred_account_id is not None
                         and verified_fresh_replay_payload is not None

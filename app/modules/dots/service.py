@@ -9,6 +9,7 @@ import time
 from typing import Any
 
 from app.modules.dots.store import DotsStore
+from app.modules.dots.tunnel import get_tunnel_manager
 from app.modules.dots.webhooks import decode_signing_key, deliver_webhook, validate_webhook_url
 
 logger = logging.getLogger("app.modules.dots")
@@ -140,6 +141,7 @@ class DotsService:
                 "ownerKey": cfg["owner_key"],
                 "apiKey": cfg["api_key"],
             },
+            "tunnel": get_tunnel_manager().status(),
             "summary": {
                 "totalSlots": len(enriched_slots),
                 "readySlots": ready_count,
