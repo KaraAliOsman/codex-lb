@@ -74,9 +74,9 @@ function getOrCreateDashboardView() {
   if (!dashboardView) {
     dashboardView = new WebContentsView({
       webPreferences: {
+        preload: path.join(__dirname, "preload.js"),
         contextIsolation: true,
         nodeIntegration: false,
-        sandbox: true,
       },
     });
     dashboardView.webContents.loadURL(`${CODEX_LB_URL}/dashboard`);
