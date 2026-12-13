@@ -1,3 +1,2 @@
 @echo off
-cd /d "%~dp0dots-desktop"
-start "" "%~dp0dots-desktop\node_modules\.bin\electron.cmd" .
+powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%~dp0Abrir-3-Dots.ps1"
