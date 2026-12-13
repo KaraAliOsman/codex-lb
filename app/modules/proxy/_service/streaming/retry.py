@@ -1723,13 +1723,12 @@ class _StreamingRetryMixin:
             previous_response_owner_account_id: str | None = None
             if (
                 payload.previous_response_id is None
-                and turn_state_is_synthesized
-                and turn_state != synthesized_turn_state
+                and turn_state_header_present
                 and turn_state_owner_account_id is None
                 and rewritten_file_account_id is None
             ):
-                # Stale synthesized x-codex-turn-state from before a codex-lb restart:
-                # strip it instead of permanently failing closed with 502 on open threads.
+                # Stale x-codex-turn-state (synthesized or real) with no stored
+                # previous_response_id: strip it instead of permanently failing closed with 502.
                 headers = {k: v for k, v in headers.items() if k.lower() != "x-codex-turn-state"}
                 turn_state = None
                 turn_state_header_present = False
