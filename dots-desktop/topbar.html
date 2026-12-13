@@ -102,16 +102,16 @@
   <div class="bar">
     <div class="tabs" id="tabs"></div>
     <div class="actions">
-      <button class="btn" id="btn-single" title="Ver 1 cuenta en pantalla completa">1 Vista</button>
-      <button class="btn" id="btn-split" title="Ver las 3 cuentas de ChatGPT / Dots a la vez">3 en Paralelo</button>
-      <button class="btn" id="btn-add" title="Añadir otra cuenta de ChatGPT">+ Cuenta</button>
-      <button class="btn" id="btn-dashboard" title="Abrir panel Codex LB">Codex LB</button>
+      <button class="btn" id="btn-single" title="Ver 1 Dot en pantalla completa">1 Vista</button>
+      <button class="btn" id="btn-split" title="Ver los 4 Dots oficiales juntos en 2×2">4 en 2×2</button>
+      <button class="btn" id="btn-add" title="Añadir otro Dot">+ Dot</button>
+      <button class="btn" id="btn-dashboard" title="Abrir Codex LB">Codex LB</button>
       <button class="btn" id="btn-reload" title="Recargar">↻</button>
     </div>
   </div>
 
   <script>
-    let state = { slotKeys: ["1", "2", "3"], activeTab: "1", layoutMode: "single" };
+    let state = { slotKeys: ["1", "2", "3", "4"], activeTab: "1", layoutMode: "single" };
     let accounts = [];
 
     function shortEmail(email, fallback) {
@@ -136,8 +136,8 @@
         const p5 = acc?.usage?.primaryRemainingPercent ?? null;
         const p7 = acc?.usage?.secondaryRemainingPercent ?? null;
         const label = shortEmail(acc?.email, `Cuenta ${sk}`);
-        const isActive = state.layoutMode === "split"
-          ? idx < 3 && state.activeTab !== "dashboard"
+        const isActive = state.layoutMode === "grid"
+          ? idx < 4 && state.activeTab !== "dashboard"
           : state.activeTab === sk;
 
         const btn = document.createElement("button");
@@ -160,7 +160,7 @@
       document.getElementById("btn-single").className =
         "btn" + (state.layoutMode === "single" && state.activeTab !== "dashboard" ? " active" : "");
       document.getElementById("btn-split").className =
-        "btn" + (state.layoutMode === "split" && state.activeTab !== "dashboard" ? " active" : "");
+        "btn" + (state.layoutMode === "grid" && state.activeTab !== "dashboard" ? " active" : "");
       document.getElementById("btn-dashboard").className =
         "btn" + (state.activeTab === "dashboard" ? " active" : "");
     }
@@ -187,7 +187,7 @@
       render();
     };
     document.getElementById("btn-split").onclick = async () => {
-      const res = await window.dotsShell.setLayout("split");
+      const res = await window.dotsShell.setLayout("grid");
       state.activeTab = res.activeTab;
       state.layoutMode = res.layoutMode;
       render();

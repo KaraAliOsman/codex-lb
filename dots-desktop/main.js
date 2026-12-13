@@ -13,9 +13,9 @@ let win = null;
 let topbarView = null;
 let dashboardView = null;
 const dotViews = new Map(); // slotKey -> WebContentsView
-let slotKeys = ["1", "2", "3"];
-let activeTab = "1"; // "1", "2", "3", ..., or "dashboard"
-let layoutMode = "single"; // "single" | "split"
+let slotKeys = ["1", "2", "3", "4"];
+let activeTab = "1"; // "1", "2", "3", "4", ..., or "dashboard"
+let layoutMode = "single"; // "single" | "grid"
 
 function createDotView(slotKey) {
   const partSession = session.fromPartition(`persist:codex-lb-dot-${slotKey}`);
@@ -106,16 +106,22 @@ function layoutViews() {
     return;
   }
 
-  if (layoutMode === "split") {
-    const visibleSlots = slotKeys.slice(0, 3);
-    const count = visibleSlots.length;
-    const colWidth = Math.floor(width / count);
+  if (layoutMode === "grid") {
+    const visibleSlots = slotKeys.slice(0, 4);
+    const cols = 2;
+    const rows = 2;
+    const colW = Math.floor(width / cols);
+    const rowH = Math.floor(contentHeight / rows);
     visibleSlots.forEach((sk, idx) => {
       const v = dotViews.get(sk) || createDotView(sk);
       win.contentView.addChildView(v);
-      const x = idx * colWidth;
-      const w = idx === count - 1 ? width - x : colWidth;
-      v.setBounds({ x, y: TOPBAR_HEIGHT, width: w, height: contentHeight });
+      const col = idx % cols;
+      const row = Math.floor(idx / cols);
+      const x = col * colW;
+      const y = TOPBAR_HEIGHT + row * rowH;
+      const w = col === cols - 1 ? width - x : colW;
+      const h = row === rows - 1 ? contentHeight - row * rowH : rowH;
+      v.setBounds({ x, y, width: w, height: h });
     });
   } else {
     const v = dotViews.get(activeTab) || createDotView(activeTab);
@@ -130,7 +136,7 @@ function createWindow() {
     height: 920,
     minWidth: 960,
     minHeight: 620,
-    title: "ChatGPT Dots ×3 — Codex LB",
+    title: "OpenAI Dots ×4 — Codex LB",
     backgroundColor: "#0d0d0d",
     autoHideMenuBar: true,
   });
@@ -167,7 +173,7 @@ ipcMain.handle("dots:getState", () => ({
 
 ipcMain.handle("dots:selectTab", (_e, tab) => {
   activeTab = String(tab);
-  if (activeTab !== "dashboard" && layoutMode === "split") {
+  if (activeTab !== "dashboard" && layoutMode === "grid") {
     layoutMode = "single";
   }
   layoutViews();
@@ -175,8 +181,8 @@ ipcMain.handle("dots:selectTab", (_e, tab) => {
 });
 
 ipcMain.handle("dots:setLayout", (_e, mode) => {
-  layoutMode = mode === "split" ? "split" : "single";
-  if (layoutMode === "split" && activeTab === "dashboard") {
+  layoutMode = mode === "grid" || mode === "split" ? "grid" : "single";
+  if (layoutMode === "grid" && activeTab === "dashboard") {
     activeTab = slotKeys[0] || "1";
   }
   layoutViews();
@@ -196,8 +202,8 @@ ipcMain.handle("dots:addSlot", () => {
 ipcMain.handle("dots:reloadActive", () => {
   if (activeTab === "dashboard" && dashboardView) {
     dashboardView.webContents.reload();
-  } else if (layoutMode === "split") {
-    for (const sk of slotKeys.slice(0, 3)) {
+  } else if (layoutMode === "grid") {
+    for (const sk of slotKeys.slice(0, 4)) {
       dotViews.get(sk)?.webContents.reload();
     }
   } else {
