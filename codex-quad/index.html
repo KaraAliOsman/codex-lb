@@ -2,14 +2,14 @@
 <html lang="es">
 <head>
   <meta charset="utf-8" />
-  <title>Codex Quad — 4 Codexes Aislados</title>
+  <title>Codex Bots ×4 — MCP &amp; APIs Únicos</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     :root {
       --bg: #0d0d0d;
-      --surface: #161616;
+      --surface: #171717;
       --surface2: #212121;
-      --border: rgba(255, 255, 255, 0.09);
+      --border: rgba(255, 255, 255, 0.08);
       --text: #ececec;
       --muted: #9b9b9b;
       --green: #10b981;
@@ -32,15 +32,15 @@
       padding: 0 14px;
       background: var(--surface);
       border-bottom: 1px solid var(--border);
-      gap: 12px;
+      gap: 10px;
       flex-shrink: 0;
     }
-    .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 14px; }
-    .brand-dot {
-      width: 24px; height: 24px; border-radius: 7px;
+    .brand { display: flex; align-items: center; gap: 9px; font-weight: 600; font-size: 14px; }
+    .orb {
+      width: 22px; height: 22px; border-radius: 999px;
       background: #ececec; color: #0d0d0d;
-      display: flex; align-items: center; justify-content: center;
-      font-weight: 800; font-size: 12px;
+      display: inline-flex; align-items: center; justify-content: center;
+      font-weight: 800; font-size: 11px;
     }
     .quotas { display: flex; align-items: center; gap: 6px; overflow-x: auto; }
     .qpill {
@@ -53,18 +53,17 @@
     .qdot { width: 6px; height: 6px; border-radius: 999px; background: var(--green); }
     .qdot.warn { background: var(--amber); }
     .qdot.low { background: var(--red); }
-    .controls { display: flex; align-items: center; gap: 6px; }
+    .controls { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
     .btn {
-      height: 30px; padding: 0 10px; border-radius: 8px;
+      height: 30px; padding: 0 11px; border-radius: 999px;
       border: 1px solid var(--border); background: var(--surface2);
       color: var(--text); font-size: 12px; font-weight: 500; cursor: pointer;
       display: inline-flex; align-items: center; gap: 5px;
     }
     .btn:hover { background: #2c2c2c; }
-    .btn.active { background: #ececec; color: #0d0d0d; border-color: #ececec; }
-    .btn.primary { background: #ececec; color: #0d0d0d; border-color: #ececec; }
-    .btn.primary:hover { opacity: 0.9; }
-    .btn.xs { height: 24px; padding: 0 8px; font-size: 11px; border-radius: 6px; }
+    .btn.active, .btn.primary { background: #ececec; color: #0d0d0d; border-color: #ececec; }
+    .btn.xs { height: 24px; padding: 0 9px; font-size: 11px; }
+    .btn.danger { color: #fca5a5; border-color: rgba(239,68,68,0.3); }
 
     .grid {
       flex: 1;
@@ -75,98 +74,119 @@
       padding: 8px;
       min-height: 0;
     }
-    .grid.focus {
-      grid-template-columns: 1fr;
-      grid-template-rows: 1fr;
-    }
+    .grid.focus { grid-template-columns: 1fr; grid-template-rows: 1fr; }
     .pane {
       display: flex; flex-direction: column;
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 14px;
+      border-radius: 16px;
       overflow: hidden;
       min-height: 0;
     }
     .pane.hidden { display: none; }
     .pane-head {
       display: flex; align-items: center; justify-content: space-between;
-      gap: 8px; padding: 8px 12px;
+      gap: 8px; padding: 10px 14px;
       border-bottom: 1px solid var(--border);
-      background: rgba(255,255,255,0.02);
       flex-shrink: 0;
     }
-    .pane-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
-    .status-dot { width: 8px; height: 8px; border-radius: 999px; background: #525252; flex-shrink: 0; }
-    .status-dot.ready { background: var(--green); }
+    .pane-title { display: flex; align-items: center; gap: 8px; }
+    .status-dot { width: 8px; height: 8px; border-radius: 999px; background: var(--green); }
     .status-dot.running { background: var(--amber); animation: pulse 1s infinite; }
-    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.35} }
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.3} }
     .pane-name { font-size: 13px; font-weight: 600; }
-    .pane-meta { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
-    .pane-tools { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
+    .pane-sub { font-size: 11px; color: var(--muted); }
 
     .feed {
-      flex: 1; overflow-y: auto; padding: 12px;
-      display: flex; flex-direction: column; gap: 10px;
-      min-height: 0;
+      flex: 1; overflow-y: auto; padding: 14px 16px;
+      display: flex; flex-direction: column; gap: 12px; min-height: 0;
     }
     .empty {
       margin: auto; text-align: center; color: var(--muted);
-      font-size: 12px; line-height: 1.6; max-width: 300px;
+      font-size: 13px; line-height: 1.6; max-width: 280px;
     }
+    .empty h3 { color: var(--text); font-size: 15px; font-weight: 500; margin-bottom: 4px; }
     .msg-user {
-      align-self: flex-end; max-width: 85%;
-      background: #2a2a2a; color: #fff;
-      padding: 8px 13px; border-radius: 16px 16px 4px 16px;
-      font-size: 13px; line-height: 1.45; white-space: pre-wrap;
+      align-self: flex-end; max-width: 82%;
+      background: #2f2f2f; color: #fff;
+      padding: 9px 14px; border-radius: 20px;
+      font-size: 13.5px; line-height: 1.5; white-space: pre-wrap;
     }
     .msg-bot {
-      align-self: flex-start; max-width: 95%;
-      font-size: 13px; line-height: 1.55; white-space: pre-wrap;
-      color: #e8e8e8;
+      align-self: flex-start; max-width: 94%;
+      font-size: 14px; line-height: 1.6; white-space: pre-wrap; color: #ececec;
     }
     .msg-step {
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 11px; color: var(--muted);
-      border-left: 2px solid rgba(255,255,255,0.14);
-      padding: 2px 8px; white-space: pre-wrap; word-break: break-word;
+      font-size: 11.5px; color: var(--muted);
+      border-left: 2px solid rgba(255,255,255,0.12);
+      padding: 2px 9px; white-space: pre-wrap;
     }
     .msg-err {
       font-size: 12px; color: #fca5a5;
       background: rgba(239,68,68,0.1); border: 1px solid rgba(239,68,68,0.25);
-      padding: 6px 10px; border-radius: 8px; white-space: pre-wrap;
+      padding: 7px 10px; border-radius: 10px; white-space: pre-wrap;
     }
 
     .composer {
-      display: flex; align-items: flex-end; gap: 6px;
-      padding: 8px 10px; border-top: 1px solid var(--border);
-      background: rgba(0,0,0,0.2); flex-shrink: 0;
+      display: flex; align-items: flex-end; gap: 8px;
+      padding: 10px 12px; border-top: 1px solid var(--border); flex-shrink: 0;
     }
     .composer textarea {
-      flex: 1; resize: none; min-height: 34px; max-height: 110px;
+      flex: 1; resize: none; min-height: 36px; max-height: 110px;
       background: var(--surface2); border: 1px solid var(--border);
-      border-radius: 10px; color: var(--text); padding: 7px 10px;
-      font-family: inherit; font-size: 13px; line-height: 1.35; outline: none;
+      border-radius: 20px; color: var(--text); padding: 8px 14px;
+      font-family: inherit; font-size: 13.5px; line-height: 1.4; outline: none;
     }
-    .composer textarea:focus { border-color: rgba(255,255,255,0.28); }
+    .composer textarea:focus { border-color: rgba(255,255,255,0.25); }
     .send-btn {
       width: 34px; height: 34px; border-radius: 999px; border: 0;
       background: #ececec; color: #0d0d0d; font-weight: 700; font-size: 15px;
       cursor: pointer; flex-shrink: 0;
     }
-    .send-btn:disabled { opacity: 0.3; cursor: default; }
     .send-btn.stop { background: #ef4444; color: #fff; font-size: 12px; }
+
+    /* Shared MCP & APIs Modal */
+    .modal-bg {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.65);
+      display: none; align-items: center; justify-content: center;
+      padding: 20px; z-index: 100; backdrop-filter: blur(4px);
+    }
+    .modal-bg.open { display: flex; }
+    .modal {
+      width: 100%; max-width: 680px; max-height: 85vh; overflow-y: auto;
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 18px; padding: 20px; display: flex; flex-direction: column; gap: 16px;
+    }
+    .modal-head { display: flex; align-items: center; justify-content: space-between; }
+    .modal-head h2 { font-size: 16px; font-weight: 600; }
+    .section { background: var(--surface2); border: 1px solid var(--border); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+    .section-title { font-size: 12px; font-weight: 600; color: #d4d4d4; display: flex; justify-content: space-between; align-items: center; }
+    .row { display: flex; gap: 8px; align-items: center; }
+    .field {
+      flex: 1; background: var(--bg); border: 1px solid var(--border);
+      border-radius: 8px; color: var(--text); padding: 7px 10px;
+      font-size: 12px; outline: none; font-family: inherit;
+    }
+    .field.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .mcp-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 8px 10px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border);
+      font-size: 12px;
+    }
+    .mcp-left { display: flex; align-items: center; gap: 8px; }
   </style>
 </head>
 <body>
   <div class="app">
     <div class="topbar">
       <div class="brand">
-        <div class="brand-dot">×4</div>
-        <span>Codex Quad</span>
+        <span class="orb">×4</span>
+        <span>4 Bots · MCP &amp; API Únicos</span>
       </div>
       <div class="quotas" id="quotas"></div>
       <div class="controls">
-        <button class="btn active" id="mode-grid">Cuadrícula 2×2</button>
+        <button class="btn primary" id="btn-shared">⚙ MCP &amp; APIs (<span id="mcp-count">0</span>)</button>
+        <button class="btn active" id="mode-grid">2×2</button>
         <button class="btn" id="mode-1">1</button>
         <button class="btn" id="mode-2">2</button>
         <button class="btn" id="mode-3">3</button>
@@ -176,18 +196,69 @@
     <div class="grid" id="grid"></div>
   </div>
 
+  <!-- Single Shared MCP & APIs Modal (applies automatically to all 4 bots) -->
+  <div class="modal-bg" id="modal-bg">
+    <div class="modal">
+      <div class="modal-head">
+        <h2>MCPs y APIs Únicos (se aplican a los 4 Bots automáticamente)</h2>
+        <button class="btn xs" id="close-modal">✕</button>
+      </div>
+
+      <div class="section">
+        <div class="section-title"><span>Modelo y Pool único (codex-lb)</span></div>
+        <div class="row">
+          <input class="field mono" id="cfg-model" placeholder="gpt-6.3-astra" />
+          <select class="field" id="cfg-effort" style="max-width:140px">
+            <option value="low">Effort: low</option>
+            <option value="medium">Effort: medium</option>
+            <option value="high">Effort: high</option>
+            <option value="max">Effort: max</option>
+          </select>
+          <input class="field mono" id="cfg-url" placeholder="http://127.0.0.1:2455" />
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="section-title">
+          <span>MCPs Compartidos (todos los bots usan estos mismos MCPs)</span>
+          <button class="btn xs" id="btn-import-mcps">Importar de ~/.codex</button>
+        </div>
+        <div id="mcp-list" style="display:flex;flex-direction:column;gap:6px"></div>
+        <div class="row">
+          <input class="field" id="new-mcp-name" placeholder="Nombre (ej: notion)" style="max-width:140px" />
+          <input class="field mono" id="new-mcp-url" placeholder="URL https://... o comando npx ..." />
+          <button class="btn xs primary" id="btn-add-mcp">+ Añadir</button>
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="section-title"><span>API Keys Compartidas (variables para los 4 bots)</span></div>
+        <div id="env-list" style="display:flex;flex-direction:column;gap:6px"></div>
+        <div class="row">
+          <input class="field mono" id="new-env-k" placeholder="NOMBRE_API_KEY" style="max-width:200px" />
+          <input class="field mono" id="new-env-v" type="password" placeholder="Valor de la clave..." />
+          <button class="btn xs primary" id="btn-add-env">+ Añadir</button>
+        </div>
+      </div>
+
+      <div class="row" style="justify-content:flex-end">
+        <button class="btn primary" id="btn-save-shared">Guardar y sincronizar a los 4 Bots</button>
+      </div>
+    </div>
+  </div>
+
   <script>
     const slots = {};
+    let shared = { model: "gpt-6.3-astra", reasoningEffort: "high", codexLbUrl: "http://127.0.0.1:2455", apiEnv: {}, mcpServers: [] };
     const feeds = { "1": [], "2": [], "3": [], "4": [] };
-    let viewMode = "grid"; // "grid" | "1" | "2" | "3" | "4"
+    let viewMode = "grid";
 
-    function shortPath(p) {
-      if (!p) return "";
-      const parts = p.split(/[\\/]/).filter(Boolean);
-      return parts.length <= 2 ? p : "…\\" + parts.slice(-2).join("\\");
+    function activeMcpCount() {
+      return (shared.mcpServers || []).filter((m) => m.enabled).length;
     }
 
     function renderGrid() {
+      document.getElementById("mcp-count").textContent = String(activeMcpCount());
       const grid = document.getElementById("grid");
       grid.className = "grid" + (viewMode === "grid" ? "" : " focus");
       ["grid", "1", "2", "3", "4"].forEach((m) => {
@@ -196,8 +267,7 @@
       });
 
       ["1", "2", "3", "4"].forEach((id) => {
-        const st = slots[id];
-        if (!st) return;
+        if (!slots[id]) return;
         let pane = document.getElementById("pane-" + id);
         if (!pane) {
           pane = document.createElement("div");
@@ -207,33 +277,19 @@
             <div class="pane-head">
               <div class="pane-title">
                 <span class="status-dot" id="dot-${id}"></span>
-                <span class="pane-name">Codex #${id}</span>
-                <span class="pane-meta" id="meta-${id}"></span>
+                <span class="pane-name">Bot #${id}</span>
+                <span class="pane-sub" id="sub-${id}"></span>
               </div>
-              <div class="pane-tools">
-                <button class="btn xs" id="folder-${id}" title="Cambiar carpeta de trabajo">📁</button>
-                <button class="btn xs" id="pool-${id}" title="Usar pool codex-lb o cuenta propia"></button>
-                <button class="btn xs primary" id="login-${id}" title="Iniciar sesión en tu navegador">Login</button>
-                <button class="btn xs" id="new-${id}" title="Nuevo hilo">Nuevo</button>
-              </div>
+              <button class="btn xs" id="new-${id}">Nuevo</button>
             </div>
             <div class="feed" id="feed-${id}"></div>
             <div class="composer">
-              <textarea id="input-${id}" rows="1" placeholder="Escribe una tarea para Codex #${id}..."></textarea>
-              <button class="send-btn" id="send-${id}" title="Enviar">↑</button>
+              <textarea id="input-${id}" rows="1" placeholder="Escribe al Bot #${id}..."></textarea>
+              <button class="send-btn" id="send-${id}">↑</button>
             </div>
           `;
           grid.appendChild(pane);
 
-          document.getElementById("folder-" + id).onclick = () => window.codexQuad.pickFolder(id);
-          document.getElementById("pool-" + id).onclick = () =>
-            window.codexQuad.togglePool(id, !slots[id].usePool);
-          document.getElementById("login-" + id).onclick = async () => {
-            const btn = document.getElementById("login-" + id);
-            btn.textContent = "Abriendo…";
-            await window.codexQuad.login(id);
-            renderPaneHeader(id);
-          };
           document.getElementById("new-" + id).onclick = () => {
             feeds[id] = [];
             window.codexQuad.newThread(id);
@@ -255,7 +311,7 @@
             renderFeed(id);
             const res = await window.codexQuad.send(id, txt);
             if (!res.ok) {
-              feeds[id].push({ kind: "err", text: res.error || "Error al ejecutar codex" });
+              feeds[id].push({ kind: "err", text: res.error || "Error" });
               renderFeed(id);
             }
           };
@@ -282,26 +338,10 @@
       const st = slots[id];
       if (!st) return;
       const dot = document.getElementById("dot-" + id);
-      const meta = document.getElementById("meta-" + id);
-      const poolBtn = document.getElementById("pool-" + id);
-      const loginBtn = document.getElementById("login-" + id);
+      const sub = document.getElementById("sub-" + id);
       const sendBtn = document.getElementById("send-" + id);
-
-      if (dot) {
-        dot.className = "status-dot" + (st.running ? " running" : st.loggedIn || st.usePool ? " ready" : "");
-      }
-      if (meta) {
-        meta.textContent = `${shortPath(st.cwd)} · ${st.usePool ? "Pool codex-lb" : st.loggedIn ? "Conectado" : "Sin login"}`;
-        meta.title = `${st.cwd}\nCODEX_HOME: ${st.home}\n${st.accountHint}`;
-      }
-      if (poolBtn) {
-        poolBtn.textContent = st.usePool ? "Pool ON" : "Cuenta";
-        poolBtn.className = "btn xs" + (st.usePool ? " active" : "");
-      }
-      if (loginBtn) {
-        loginBtn.textContent = st.loggedIn ? "Cuenta ✓" : "Login";
-        loginBtn.className = "btn xs" + (st.loggedIn ? "" : " primary");
-      }
+      if (dot) dot.className = "status-dot" + (st.running ? " running" : "");
+      if (sub) sub.textContent = st.running ? "Pensando…" : `${shared.model} · ${activeMcpCount()} MCPs`;
       if (sendBtn) {
         sendBtn.textContent = st.running ? "■" : "↑";
         sendBtn.className = "send-btn" + (st.running ? " stop" : "");
@@ -313,13 +353,7 @@
       if (!el) return;
       const items = feeds[id];
       if (!items.length) {
-        const st = slots[id];
-        el.innerHTML = `<div class="empty">
-          <b>Codex #${id}</b> aislado en <code>.codex-quad/codex-${id}</code>.<br/>
-          ${st?.loggedIn || st?.usePool
-            ? "Listo. Escribe abajo para empezar una tarea."
-            : "Haz clic en <b>Login</b> (abre tu navegador para aprobar) o activa <b>Pool</b>."}
-        </div>`;
+        el.innerHTML = `<div class="empty"><h3>Bot #${id} listo</h3>Usa automáticamente tus ${activeMcpCount()} MCPs y tu pool de cuentas sin configurar nada extra.</div>`;
         return;
       }
       el.innerHTML = "";
@@ -333,6 +367,86 @@
       el.scrollTop = el.scrollHeight;
     }
 
+    function renderModal() {
+      document.getElementById("cfg-model").value = shared.model || "gpt-6.3-astra";
+      document.getElementById("cfg-effort").value = shared.reasoningEffort || "high";
+      document.getElementById("cfg-url").value = shared.codexLbUrl || "http://127.0.0.1:2455";
+
+      const mcpList = document.getElementById("mcp-list");
+      mcpList.innerHTML = "";
+      (shared.mcpServers || []).forEach((m, idx) => {
+        const row = document.createElement("div");
+        row.className = "mcp-item";
+        row.innerHTML = `
+          <label class="mcp-left">
+            <input type="checkbox" ${m.enabled ? "checked" : ""} />
+            <b>${m.name}</b>
+          </label>
+          <button class="btn xs danger">Quitar</button>
+        `;
+        row.querySelector("input").onchange = (e) => { shared.mcpServers[idx].enabled = e.target.checked; };
+        row.querySelector("button").onclick = () => { shared.mcpServers.splice(idx, 1); renderModal(); };
+        mcpList.appendChild(row);
+      });
+
+      const envList = document.getElementById("env-list");
+      envList.innerHTML = "";
+      Object.entries(shared.apiEnv || {}).forEach(([k]) => {
+        const row = document.createElement("div");
+        row.className = "mcp-item";
+        row.innerHTML = `<span class="field mono" style="border:0;background:transparent;padding:0">${k} = ••••••••</span><button class="btn xs danger">Quitar</button>`;
+        row.querySelector("button").onclick = () => { delete shared.apiEnv[k]; renderModal(); };
+        envList.appendChild(row);
+      });
+    }
+
+    document.getElementById("btn-shared").onclick = () => {
+      renderModal();
+      document.getElementById("modal-bg").classList.add("open");
+    };
+    document.getElementById("close-modal").onclick = () => document.getElementById("modal-bg").classList.remove("open");
+
+    document.getElementById("btn-import-mcps").onclick = async () => {
+      shared = await window.codexQuad.importMcps();
+      renderModal();
+      renderGrid();
+    };
+
+    document.getElementById("btn-add-mcp").onclick = () => {
+      const name = document.getElementById("new-mcp-name").value.trim().replace(/[^A-Za-z0-9_-]/g, "_");
+      const val = document.getElementById("new-mcp-url").value.trim();
+      if (!name || !val) return;
+      const toml = val.startsWith("http://") || val.startsWith("https://")
+        ? `[mcp_servers.${name}]\nurl = ${JSON.stringify(val)}`
+        : (() => {
+            const parts = val.split(/\s+/);
+            return `[mcp_servers.${name}]\ncommand = ${JSON.stringify(parts[0])}\nargs = ${JSON.stringify(parts.slice(1))}`;
+          })();
+      shared.mcpServers.push({ name, enabled: true, toml });
+      document.getElementById("new-mcp-name").value = "";
+      document.getElementById("new-mcp-url").value = "";
+      renderModal();
+    };
+
+    document.getElementById("btn-add-env").onclick = () => {
+      const k = document.getElementById("new-env-k").value.trim();
+      const v = document.getElementById("new-env-v").value.trim();
+      if (!k || !v) return;
+      shared.apiEnv[k] = v;
+      document.getElementById("new-env-k").value = "";
+      document.getElementById("new-env-v").value = "";
+      renderModal();
+    };
+
+    document.getElementById("btn-save-shared").onclick = async () => {
+      shared.model = document.getElementById("cfg-model").value.trim() || "gpt-6.3-astra";
+      shared.reasoningEffort = document.getElementById("cfg-effort").value;
+      shared.codexLbUrl = document.getElementById("cfg-url").value.trim() || "http://127.0.0.1:2455";
+      shared = await window.codexQuad.saveShared(shared);
+      document.getElementById("modal-bg").classList.remove("open");
+      renderGrid();
+    };
+
     function handleCodexEvent(slotId, evt) {
       if (!feeds[slotId]) return;
       if (evt.type === "item.completed" && evt.item) {
@@ -340,13 +454,9 @@
         if (item.type === "agent_message" && item.text) {
           feeds[slotId].push({ kind: "bot", text: item.text });
         } else if (item.type === "reasoning" && item.text) {
-          feeds[slotId].push({ kind: "step", text: "💭 " + item.text.slice(0, 260) });
-        } else if (item.type === "command_execution") {
-          const cmd = item.command || "";
-          const code = item.exit_code !== undefined ? ` (exit ${item.exit_code})` : "";
-          feeds[slotId].push({ kind: "step", text: `$ ${cmd}${code}` });
-        } else if (item.type === "file_change") {
-          feeds[slotId].push({ kind: "step", text: `✏️ Archivo editado` });
+          feeds[slotId].push({ kind: "step", text: "Pensando: " + item.text.slice(0, 220) });
+        } else if (item.type === "mcp_tool_call") {
+          feeds[slotId].push({ kind: "step", text: `🔌 MCP: ${item.server || ""}/${item.tool || ""}` });
         }
         renderFeed(slotId);
       } else if (evt.type === "error" && evt.message) {
@@ -374,21 +484,17 @@
     }
 
     ["grid", "1", "2", "3", "4"].forEach((m) => {
-      document.getElementById("mode-" + m).onclick = () => {
-        viewMode = m;
-        renderGrid();
-      };
+      document.getElementById("mode-" + m).onclick = () => { viewMode = m; renderGrid(); };
     });
 
-    window.codexQuad.onSlotUpdated((st) => {
-      slots[st.id] = st;
-      renderPaneHeader(st.id);
-    });
+    window.codexQuad.onSlotUpdated((st) => { slots[st.id] = st; renderPaneHeader(st.id); });
+    window.codexQuad.onSharedUpdated((cfg) => { shared = cfg; renderGrid(); });
     window.codexQuad.onEvent(({ slotId, event }) => handleCodexEvent(slotId, event));
 
     async function boot() {
-      const list = await window.codexQuad.getState();
-      for (const st of list) slots[st.id] = st;
+      const data = await window.codexQuad.getState();
+      shared = data.shared;
+      for (const st of data.slots) slots[st.id] = st;
       renderGrid();
       await refreshQuotas();
       setInterval(refreshQuotas, 20000);

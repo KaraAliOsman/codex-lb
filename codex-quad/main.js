@@ -1,15 +1,16 @@
-const { app, BrowserWindow, ipcMain, dialog } = require("electron");
-const { spawn, execFile } = require("child_process");
+const { app, BrowserWindow, ipcMain } = require("electron");
+const { spawn } = require("child_process");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
 const CODEX_LB_URL = process.env.CODEX_LB_URL || "http://127.0.0.1:2455";
 const QUAD_ROOT = path.join(os.homedir(), ".codex-quad");
-const DEFAULT_CWD = path.join(os.homedir(), "Downloads");
+const SHARED_FILE = path.join(QUAD_ROOT, "shared.json");
+const MAIN_CODEX_TOML = path.join(os.homedir(), ".codex", "config.toml");
+const WORK_DIR = path.join(QUAD_ROOT, "workspace");
 const SLOT_IDS = ["1", "2", "3", "4"];
 
-// Resolve codex executable cleanly on Windows
 function resolveCodexCmd() {
   const npmBin = path.join(process.env.APPDATA || "", "npm", "codex.cmd");
   if (fs.existsSync(npmBin)) return npmBin;
@@ -18,85 +19,128 @@ function resolveCodexCmd() {
 const CODEX_BIN = resolveCodexCmd();
 
 let win = null;
-const activeProcs = new Map(); // slotId -> ChildProcess
-const slotState = new Map(); // slotId -> { cwd, threadId, usePool, loggedIn, accountHint, running }
+const activeProcs = new Map();
+const slotState = new Map();
 
 function slotHome(slotId) {
-  const dir = path.join(QUAD_ROOT, `codex-${slotId}`);
+  const dir = path.join(QUAD_ROOT, `bot-${slotId}`);
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 }
 
-function writeSlotConfig(slotId, usePool) {
-  const home = slotHome(slotId);
-  const cfgPath = path.join(home, "config.toml");
-  if (usePool) {
-    const content = [
-      'approval_policy = "never"',
-      'sandbox_mode = "danger-full-access"',
-      'model = "gpt-6.3-astra"',
-      'model_reasoning_effort = "high"',
-      'model_provider = "codex-lb"',
-      "",
-      "[model_providers.codex-lb]",
-      'name = "openai"',
-      `base_url = "${CODEX_LB_URL}/backend-api/codex"`,
-      `model_catalog_url = "${CODEX_LB_URL}/backend-api/codex/models"`,
-      'wire_api = "responses"',
-      'env_key = "CODEX_LB_API_KEY"',
-      "supports_websockets = true",
-      "supports_standalone_web_search = true",
-      "requires_openai_auth = true",
-      "",
-    ].join("\n");
-    fs.writeFileSync(cfgPath, content, "utf8");
-  } else {
-    const content = [
-      'approval_policy = "never"',
-      'sandbox_mode = "danger-full-access"',
-      'model_reasoning_effort = "high"',
-      "",
-    ].join("\n");
-    fs.writeFileSync(cfgPath, content, "utf8");
-  }
-}
+/** Read-only extraction of [mcp_servers.*] TOML blocks from ~/.codex/config.toml */
+function importMcpBlocksFromMainCodex() {
+  if (!fs.existsSync(MAIN_CODEX_TOML)) return [];
+  const raw = fs.readFileSync(MAIN_CODEX_TOML, "utf8");
+  const lines = raw.split(/\r?\n/);
+  const blocks = new Map(); // serverName -> string[]
+  let currentServer = null;
 
-function readSlotUsePool(slotId) {
-  const cfgPath = path.join(slotHome(slotId), "config.toml");
-  if (!fs.existsSync(cfgPath)) {
-    writeSlotConfig(slotId, false);
-    return false;
-  }
-  try {
-    return fs.readFileSync(cfgPath, "utf8").includes('model_provider = "codex-lb"');
-  } catch {
-    return false;
-  }
-}
-
-function checkSlotLogin(slotId) {
-  return new Promise((resolve) => {
-    const home = slotHome(slotId);
-    const authFile = path.join(home, "auth.json");
-    if (!fs.existsSync(authFile)) {
-      resolve({ loggedIn: false, accountHint: "Sin sesión" });
-      return;
+  for (const line of lines) {
+    const headerMatch = line.match(/^\[mcp_servers\.([A-Za-z0-9_-]+)(?:\.[^\]]+)?\]\s*$/);
+    if (headerMatch) {
+      currentServer = headerMatch[1];
+      if (!blocks.has(currentServer)) blocks.set(currentServer, []);
+      blocks.get(currentServer).push(line);
+      continue;
     }
-    execFile(
-      "cmd.exe",
-      ["/c", CODEX_BIN, "login", "status"],
-      { env: { ...process.env, CODEX_HOME: home }, timeout: 8000 },
-      (err, stdout, stderr) => {
-        const out = `${stdout || ""} ${stderr || ""}`.trim();
-        const ok = !err && /logged in/i.test(out);
-        resolve({
-          loggedIn: ok,
-          accountHint: ok ? out.replace(/\s+/g, " ").slice(0, 60) : "Sin sesión",
-        });
-      },
-    );
-  });
+    if (/^\[/.test(line.trim())) {
+      currentServer = null;
+      continue;
+    }
+    if (currentServer) {
+      blocks.get(currentServer).push(line);
+    }
+  }
+
+  const list = [];
+  for (const [name, blockLines] of blocks.entries()) {
+    list.push({
+      name,
+      enabled: true,
+      toml: blockLines.join("\n").trim(),
+    });
+  }
+  return list;
 }
+
+function loadSharedConfig() {
+  fs.mkdirSync(QUAD_ROOT, { recursive: true });
+  fs.mkdirSync(WORK_DIR, { recursive: true });
+  if (fs.existsSync(SHARED_FILE)) {
+    try {
+      return JSON.parse(fs.readFileSync(SHARED_FILE, "utf8"));
+    } catch {}
+  }
+  const initial = {
+    model: "gpt-6.3-astra",
+    reasoningEffort: "high",
+    codexLbUrl: CODEX_LB_URL,
+    apiEnv: {},
+    mcpServers: importMcpBlocksFromMainCodex(),
+  };
+  fs.writeFileSync(SHARED_FILE, JSON.stringify(initial, null, 2), "utf8");
+  return initial;
+}
+
+function saveSharedConfig(cfg) {
+  fs.mkdirSync(QUAD_ROOT, { recursive: true });
+  fs.writeFileSync(SHARED_FILE, JSON.stringify(cfg, null, 2), "utf8");
+  syncAllBotConfigs(cfg);
+  return cfg;
+}
+
+function buildBotToml(cfg) {
+  const baseUrl = (cfg.codexLbUrl || CODEX_LB_URL).replace(/\/+$/, "");
+  const parts = [
+    "# Auto-generated by Codex Quad (shared MCPs & single API pool)",
+    `model = "${cfg.model || "gpt-6.3-astra"}"`,
+    `model_reasoning_effort = "${cfg.reasoningEffort || "high"}"`,
+    'approval_policy = "never"',
+    'sandbox_mode = "danger-full-access"',
+    'model_provider = "codex-lb"',
+    "",
+    "[model_providers.codex-lb]",
+    'name = "openai"',
+    `base_url = "${baseUrl}/backend-api/codex"`,
+    `model_catalog_url = "${baseUrl}/backend-api/codex/models"`,
+    'wire_api = "responses"',
+    'env_key = "CODEX_LB_API_KEY"',
+    "supports_websockets = true",
+    "supports_standalone_web_search = true",
+    "requires_openai_auth = true",
+    "",
+  ];
+
+  const envEntries = Object.entries(cfg.apiEnv || {}).filter(([k, v]) => k.trim() && String(v).trim());
+  if (envEntries.length > 0) {
+    parts.push("[shell_environment_policy.set]");
+    for (const [k, v] of envEntries) {
+      parts.push(`${k.trim()} = ${JSON.stringify(String(v))}`);
+    }
+    parts.push("");
+  }
+
+  for (const mcp of cfg.mcpServers || []) {
+    if (mcp.enabled && mcp.toml && mcp.toml.trim()) {
+      parts.push(mcp.toml.trim());
+      parts.push("");
+    }
+  }
+
+  return parts.join("\n");
+}
+
+function syncAllBotConfigs(cfg) {
+  const toml = buildBotToml(cfg);
+  for (const id of SLOT_IDS) {
+    const home = slotHome(id);
+    fs.writeFileSync(path.join(home, "config.toml"), toml, "utf8");
+  }
+}
+
+let sharedConfig = loadSharedConfig();
+syncAllBotConfigs(sharedConfig);
 
 function emit(channel, payload) {
   if (win && !win.isDestroyed()) {
@@ -104,18 +148,12 @@ function emit(channel, payload) {
   }
 }
 
-async function initSlots() {
+function initSlots() {
   for (const id of SLOT_IDS) {
-    const usePool = readSlotUsePool(id);
-    const login = await checkSlotLogin(id);
     slotState.set(id, {
       id,
       home: slotHome(id),
-      cwd: DEFAULT_CWD,
       threadId: null,
-      usePool,
-      loggedIn: login.loggedIn,
-      accountHint: login.accountHint,
       running: false,
     });
   }
@@ -127,7 +165,7 @@ function createWindow() {
     height: 940,
     minWidth: 980,
     minHeight: 640,
-    title: "Codex Quad — 4 Codexes Aislados",
+    title: "Codex Bots ×4 — MCP & APIs Únicos",
     backgroundColor: "#0d0d0d",
     autoHideMenuBar: true,
     webPreferences: {
@@ -139,68 +177,28 @@ function createWindow() {
   win.loadFile(path.join(__dirname, "index.html"));
 }
 
-ipcMain.handle("quad:getState", async () => {
-  const list = [];
-  for (const id of SLOT_IDS) {
-    const st = slotState.get(id);
-    const login = await checkSlotLogin(id);
-    st.loggedIn = login.loggedIn;
-    st.accountHint = login.accountHint;
-    list.push({ ...st });
+ipcMain.handle("quad:getState", () => ({
+  slots: SLOT_IDS.map((id) => ({ ...slotState.get(id) })),
+  shared: sharedConfig,
+}));
+
+ipcMain.handle("quad:saveShared", (_e, nextShared) => {
+  sharedConfig = saveSharedConfig(nextShared);
+  emit("quad:sharedUpdated", sharedConfig);
+  return sharedConfig;
+});
+
+ipcMain.handle("quad:importMcps", () => {
+  const imported = importMcpBlocksFromMainCodex();
+  const byName = new Map((sharedConfig.mcpServers || []).map((m) => [m.name, m]));
+  for (const item of imported) {
+    if (!byName.has(item.name)) {
+      byName.set(item.name, item);
+    }
   }
-  return list;
-});
-
-ipcMain.handle("quad:login", async (_e, slotId) => {
-  const st = slotState.get(String(slotId));
-  if (!st) return { ok: false, error: "Slot inválido" };
-
-  return new Promise((resolve) => {
-    const child = spawn("cmd.exe", ["/c", CODEX_BIN, "login"], {
-      env: { ...process.env, CODEX_HOME: st.home },
-      windowsHide: true,
-    });
-    let output = "";
-    child.stdout.on("data", (d) => {
-      output += d.toString();
-      emit("quad:loginLog", { slotId: st.id, text: d.toString() });
-    });
-    child.stderr.on("data", (d) => {
-      output += d.toString();
-      emit("quad:loginLog", { slotId: st.id, text: d.toString() });
-    });
-    child.on("close", async (code) => {
-      const login = await checkSlotLogin(st.id);
-      st.loggedIn = login.loggedIn;
-      st.accountHint = login.accountHint;
-      emit("quad:slotUpdated", { ...st });
-      resolve({ ok: code === 0 && login.loggedIn, output, ...st });
-    });
-  });
-});
-
-ipcMain.handle("quad:togglePool", async (_e, slotId, usePool) => {
-  const st = slotState.get(String(slotId));
-  if (!st) return null;
-  writeSlotConfig(st.id, Boolean(usePool));
-  st.usePool = Boolean(usePool);
-  st.threadId = null;
-  emit("quad:slotUpdated", { ...st });
-  return { ...st };
-});
-
-ipcMain.handle("quad:pickFolder", async (_e, slotId) => {
-  const st = slotState.get(String(slotId));
-  if (!st || !win) return null;
-  const res = await dialog.showOpenDialog(win, {
-    defaultPath: st.cwd,
-    properties: ["openDirectory"],
-  });
-  if (!res.canceled && res.filePaths[0]) {
-    st.cwd = res.filePaths[0];
-    emit("quad:slotUpdated", { ...st });
-  }
-  return { ...st };
+  sharedConfig = saveSharedConfig({ ...sharedConfig, mcpServers: Array.from(byName.values()) });
+  emit("quad:sharedUpdated", sharedConfig);
+  return sharedConfig;
 });
 
 ipcMain.handle("quad:newThread", (_e, slotId) => {
@@ -227,8 +225,10 @@ ipcMain.handle("quad:stop", (_e, slotId) => {
 
 ipcMain.handle("quad:send", (_e, slotId, prompt) => {
   const st = slotState.get(String(slotId));
-  if (!st) return { ok: false, error: "Slot inválido" };
-  if (st.running) return { ok: false, error: "Este Codex ya está ejecutando una tarea" };
+  if (!st) return { ok: false, error: "Bot inválido" };
+  if (st.running) return { ok: false, error: "Este Bot ya está respondiendo" };
+
+  syncAllBotConfigs(sharedConfig);
 
   const args = st.threadId
     ? [
@@ -248,16 +248,22 @@ ipcMain.handle("quad:send", (_e, slotId, prompt) => {
         "--json",
         "--dangerously-bypass-approvals-and-sandbox",
         "-C",
-        st.cwd,
+        WORK_DIR,
         "-",
       ];
 
   st.running = true;
   emit("quad:slotUpdated", { ...st });
 
+  const env = {
+    ...process.env,
+    ...(sharedConfig.apiEnv || {}),
+    CODEX_HOME: st.home,
+  };
+
   const child = spawn("cmd.exe", args, {
-    cwd: st.cwd,
-    env: { ...process.env, CODEX_HOME: st.home },
+    cwd: WORK_DIR,
+    env,
     windowsHide: true,
   });
   activeProcs.set(st.id, child);
@@ -278,14 +284,14 @@ ipcMain.handle("quad:send", (_e, slotId, prompt) => {
         }
         emit("quad:event", { slotId: st.id, event: evt });
       } catch {
-        emit("quad:event", { slotId: st.id, event: { type: "raw", text: trimmed } });
+        // ignore non-JSON chatter
       }
     }
   });
 
   child.stderr.on("data", (chunk) => {
     const txt = chunk.toString("utf8").trim();
-    if (txt) {
+    if (txt && /error|failed|unauthorized|invalid/i.test(txt)) {
       emit("quad:event", { slotId: st.id, event: { type: "stderr", text: txt } });
     }
   });
@@ -304,7 +310,8 @@ ipcMain.handle("quad:send", (_e, slotId, prompt) => {
 
 ipcMain.handle("quad:fetchQuotas", async () => {
   try {
-    const res = await fetch(`${CODEX_LB_URL}/api/dashboard/overview?timeframe=7d`);
+    const base = (sharedConfig.codexLbUrl || CODEX_LB_URL).replace(/\/+$/, "");
+    const res = await fetch(`${base}/api/dashboard/overview?timeframe=7d`);
     if (!res.ok) return null;
     return await res.json();
   } catch {
@@ -312,8 +319,8 @@ ipcMain.handle("quad:fetchQuotas", async () => {
   }
 });
 
-app.whenReady().then(async () => {
-  await initSlots();
+app.whenReady().then(() => {
+  initSlots();
   createWindow();
 });
 
