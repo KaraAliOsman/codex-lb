@@ -1,0 +1,399 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <title>Codex Quad — 4 Codexes Aislados</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg: #0d0d0d;
+      --surface: #161616;
+      --surface2: #212121;
+      --border: rgba(255, 255, 255, 0.09);
+      --text: #ececec;
+      --muted: #9b9b9b;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    html, body {
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      overflow: hidden;
+    }
+    .app { display: flex; flex-direction: column; height: 100%; }
+    .topbar {
+      height: 50px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 14px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      gap: 12px;
+      flex-shrink: 0;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 14px; }
+    .brand-dot {
+      width: 24px; height: 24px; border-radius: 7px;
+      background: #ececec; color: #0d0d0d;
+      display: flex; align-items: center; justify-content: center;
+      font-weight: 800; font-size: 12px;
+    }
+    .quotas { display: flex; align-items: center; gap: 6px; overflow-x: auto; }
+    .qpill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 9px; border-radius: 999px;
+      background: var(--surface2); border: 1px solid var(--border);
+      font-size: 11px; color: #d4d4d4; white-space: nowrap;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .qdot { width: 6px; height: 6px; border-radius: 999px; background: var(--green); }
+    .qdot.warn { background: var(--amber); }
+    .qdot.low { background: var(--red); }
+    .controls { display: flex; align-items: center; gap: 6px; }
+    .btn {
+      height: 30px; padding: 0 10px; border-radius: 8px;
+      border: 1px solid var(--border); background: var(--surface2);
+      color: var(--text); font-size: 12px; font-weight: 500; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 5px;
+    }
+    .btn:hover { background: #2c2c2c; }
+    .btn.active { background: #ececec; color: #0d0d0d; border-color: #ececec; }
+    .btn.primary { background: #ececec; color: #0d0d0d; border-color: #ececec; }
+    .btn.primary:hover { opacity: 0.9; }
+    .btn.xs { height: 24px; padding: 0 8px; font-size: 11px; border-radius: 6px; }
+
+    .grid {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      grid-template-rows: 1fr 1fr;
+      gap: 8px;
+      padding: 8px;
+      min-height: 0;
+    }
+    .grid.focus {
+      grid-template-columns: 1fr;
+      grid-template-rows: 1fr;
+    }
+    .pane {
+      display: flex; flex-direction: column;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+      min-height: 0;
+    }
+    .pane.hidden { display: none; }
+    .pane-head {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 8px; padding: 8px 12px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(255,255,255,0.02);
+      flex-shrink: 0;
+    }
+    .pane-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .status-dot { width: 8px; height: 8px; border-radius: 999px; background: #525252; flex-shrink: 0; }
+    .status-dot.ready { background: var(--green); }
+    .status-dot.running { background: var(--amber); animation: pulse 1s infinite; }
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.35} }
+    .pane-name { font-size: 13px; font-weight: 600; }
+    .pane-meta { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
+    .pane-tools { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
+
+    .feed {
+      flex: 1; overflow-y: auto; padding: 12px;
+      display: flex; flex-direction: column; gap: 10px;
+      min-height: 0;
+    }
+    .empty {
+      margin: auto; text-align: center; color: var(--muted);
+      font-size: 12px; line-height: 1.6; max-width: 300px;
+    }
+    .msg-user {
+      align-self: flex-end; max-width: 85%;
+      background: #2a2a2a; color: #fff;
+      padding: 8px 13px; border-radius: 16px 16px 4px 16px;
+      font-size: 13px; line-height: 1.45; white-space: pre-wrap;
+    }
+    .msg-bot {
+      align-self: flex-start; max-width: 95%;
+      font-size: 13px; line-height: 1.55; white-space: pre-wrap;
+      color: #e8e8e8;
+    }
+    .msg-step {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px; color: var(--muted);
+      border-left: 2px solid rgba(255,255,255,0.14);
+      padding: 2px 8px; white-space: pre-wrap; word-break: break-word;
+    }
+    .msg-err {
+      font-size: 12px; color: #fca5a5;
+      background: rgba(239,68,68,0.1); border: 1px solid rgba(239,68,68,0.25);
+      padding: 6px 10px; border-radius: 8px; white-space: pre-wrap;
+    }
+
+    .composer {
+      display: flex; align-items: flex-end; gap: 6px;
+      padding: 8px 10px; border-top: 1px solid var(--border);
+      background: rgba(0,0,0,0.2); flex-shrink: 0;
+    }
+    .composer textarea {
+      flex: 1; resize: none; min-height: 34px; max-height: 110px;
+      background: var(--surface2); border: 1px solid var(--border);
+      border-radius: 10px; color: var(--text); padding: 7px 10px;
+      font-family: inherit; font-size: 13px; line-height: 1.35; outline: none;
+    }
+    .composer textarea:focus { border-color: rgba(255,255,255,0.28); }
+    .send-btn {
+      width: 34px; height: 34px; border-radius: 999px; border: 0;
+      background: #ececec; color: #0d0d0d; font-weight: 700; font-size: 15px;
+      cursor: pointer; flex-shrink: 0;
+    }
+    .send-btn:disabled { opacity: 0.3; cursor: default; }
+    .send-btn.stop { background: #ef4444; color: #fff; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="topbar">
+      <div class="brand">
+        <div class="brand-dot">×4</div>
+        <span>Codex Quad</span>
+      </div>
+      <div class="quotas" id="quotas"></div>
+      <div class="controls">
+        <button class="btn active" id="mode-grid">Cuadrícula 2×2</button>
+        <button class="btn" id="mode-1">1</button>
+        <button class="btn" id="mode-2">2</button>
+        <button class="btn" id="mode-3">3</button>
+        <button class="btn" id="mode-4">4</button>
+      </div>
+    </div>
+    <div class="grid" id="grid"></div>
+  </div>
+
+  <script>
+    const slots = {};
+    const feeds = { "1": [], "2": [], "3": [], "4": [] };
+    let viewMode = "grid"; // "grid" | "1" | "2" | "3" | "4"
+
+    function shortPath(p) {
+      if (!p) return "";
+      const parts = p.split(/[\\/]/).filter(Boolean);
+      return parts.length <= 2 ? p : "…\\" + parts.slice(-2).join("\\");
+    }
+
+    function renderGrid() {
+      const grid = document.getElementById("grid");
+      grid.className = "grid" + (viewMode === "grid" ? "" : " focus");
+      ["grid", "1", "2", "3", "4"].forEach((m) => {
+        const el = document.getElementById("mode-" + m);
+        if (el) el.className = "btn" + (viewMode === m ? " active" : "");
+      });
+
+      ["1", "2", "3", "4"].forEach((id) => {
+        const st = slots[id];
+        if (!st) return;
+        let pane = document.getElementById("pane-" + id);
+        if (!pane) {
+          pane = document.createElement("div");
+          pane.id = "pane-" + id;
+          pane.className = "pane";
+          pane.innerHTML = `
+            <div class="pane-head">
+              <div class="pane-title">
+                <span class="status-dot" id="dot-${id}"></span>
+                <span class="pane-name">Codex #${id}</span>
+                <span class="pane-meta" id="meta-${id}"></span>
+              </div>
+              <div class="pane-tools">
+                <button class="btn xs" id="folder-${id}" title="Cambiar carpeta de trabajo">📁</button>
+                <button class="btn xs" id="pool-${id}" title="Usar pool codex-lb o cuenta propia"></button>
+                <button class="btn xs primary" id="login-${id}" title="Iniciar sesión en tu navegador">Login</button>
+                <button class="btn xs" id="new-${id}" title="Nuevo hilo">Nuevo</button>
+              </div>
+            </div>
+            <div class="feed" id="feed-${id}"></div>
+            <div class="composer">
+              <textarea id="input-${id}" rows="1" placeholder="Escribe una tarea para Codex #${id}..."></textarea>
+              <button class="send-btn" id="send-${id}" title="Enviar">↑</button>
+            </div>
+          `;
+          grid.appendChild(pane);
+
+          document.getElementById("folder-" + id).onclick = () => window.codexQuad.pickFolder(id);
+          document.getElementById("pool-" + id).onclick = () =>
+            window.codexQuad.togglePool(id, !slots[id].usePool);
+          document.getElementById("login-" + id).onclick = async () => {
+            const btn = document.getElementById("login-" + id);
+            btn.textContent = "Abriendo…";
+            await window.codexQuad.login(id);
+            renderPaneHeader(id);
+          };
+          document.getElementById("new-" + id).onclick = () => {
+            feeds[id] = [];
+            window.codexQuad.newThread(id);
+            renderFeed(id);
+          };
+
+          const ta = document.getElementById("input-" + id);
+          const sendBtn = document.getElementById("send-" + id);
+          const doSend = async () => {
+            if (slots[id].running) {
+              await window.codexQuad.stop(id);
+              return;
+            }
+            const txt = ta.value.trim();
+            if (!txt) return;
+            ta.value = "";
+            ta.style.height = "auto";
+            feeds[id].push({ kind: "user", text: txt });
+            renderFeed(id);
+            const res = await window.codexQuad.send(id, txt);
+            if (!res.ok) {
+              feeds[id].push({ kind: "err", text: res.error || "Error al ejecutar codex" });
+              renderFeed(id);
+            }
+          };
+          sendBtn.onclick = doSend;
+          ta.addEventListener("keydown", (e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              void doSend();
+            }
+          });
+          ta.addEventListener("input", () => {
+            ta.style.height = "auto";
+            ta.style.height = Math.min(ta.scrollHeight, 110) + "px";
+          });
+        }
+
+        pane.className = "pane" + (viewMode === "grid" || viewMode === id ? "" : " hidden");
+        renderPaneHeader(id);
+        renderFeed(id);
+      });
+    }
+
+    function renderPaneHeader(id) {
+      const st = slots[id];
+      if (!st) return;
+      const dot = document.getElementById("dot-" + id);
+      const meta = document.getElementById("meta-" + id);
+      const poolBtn = document.getElementById("pool-" + id);
+      const loginBtn = document.getElementById("login-" + id);
+      const sendBtn = document.getElementById("send-" + id);
+
+      if (dot) {
+        dot.className = "status-dot" + (st.running ? " running" : st.loggedIn || st.usePool ? " ready" : "");
+      }
+      if (meta) {
+        meta.textContent = `${shortPath(st.cwd)} · ${st.usePool ? "Pool codex-lb" : st.loggedIn ? "Conectado" : "Sin login"}`;
+        meta.title = `${st.cwd}\nCODEX_HOME: ${st.home}\n${st.accountHint}`;
+      }
+      if (poolBtn) {
+        poolBtn.textContent = st.usePool ? "Pool ON" : "Cuenta";
+        poolBtn.className = "btn xs" + (st.usePool ? " active" : "");
+      }
+      if (loginBtn) {
+        loginBtn.textContent = st.loggedIn ? "Cuenta ✓" : "Login";
+        loginBtn.className = "btn xs" + (st.loggedIn ? "" : " primary");
+      }
+      if (sendBtn) {
+        sendBtn.textContent = st.running ? "■" : "↑";
+        sendBtn.className = "send-btn" + (st.running ? " stop" : "");
+      }
+    }
+
+    function renderFeed(id) {
+      const el = document.getElementById("feed-" + id);
+      if (!el) return;
+      const items = feeds[id];
+      if (!items.length) {
+        const st = slots[id];
+        el.innerHTML = `<div class="empty">
+          <b>Codex #${id}</b> aislado en <code>.codex-quad/codex-${id}</code>.<br/>
+          ${st?.loggedIn || st?.usePool
+            ? "Listo. Escribe abajo para empezar una tarea."
+            : "Haz clic en <b>Login</b> (abre tu navegador para aprobar) o activa <b>Pool</b>."}
+        </div>`;
+        return;
+      }
+      el.innerHTML = "";
+      for (const it of items) {
+        const div = document.createElement("div");
+        div.className =
+          it.kind === "user" ? "msg-user" : it.kind === "step" ? "msg-step" : it.kind === "err" ? "msg-err" : "msg-bot";
+        div.textContent = it.text;
+        el.appendChild(div);
+      }
+      el.scrollTop = el.scrollHeight;
+    }
+
+    function handleCodexEvent(slotId, evt) {
+      if (!feeds[slotId]) return;
+      if (evt.type === "item.completed" && evt.item) {
+        const item = evt.item;
+        if (item.type === "agent_message" && item.text) {
+          feeds[slotId].push({ kind: "bot", text: item.text });
+        } else if (item.type === "reasoning" && item.text) {
+          feeds[slotId].push({ kind: "step", text: "💭 " + item.text.slice(0, 260) });
+        } else if (item.type === "command_execution") {
+          const cmd = item.command || "";
+          const code = item.exit_code !== undefined ? ` (exit ${item.exit_code})` : "";
+          feeds[slotId].push({ kind: "step", text: `$ ${cmd}${code}` });
+        } else if (item.type === "file_change") {
+          feeds[slotId].push({ kind: "step", text: `✏️ Archivo editado` });
+        }
+        renderFeed(slotId);
+      } else if (evt.type === "error" && evt.message) {
+        feeds[slotId].push({ kind: "err", text: evt.message });
+        renderFeed(slotId);
+      } else if (evt.type === "turn.failed" && evt.error?.message) {
+        feeds[slotId].push({ kind: "err", text: evt.error.message });
+        renderFeed(slotId);
+      }
+    }
+
+    async function refreshQuotas() {
+      const ov = await window.codexQuad.fetchQuotas();
+      const box = document.getElementById("quotas");
+      if (!ov || !Array.isArray(ov.accounts)) return;
+      box.innerHTML = ov.accounts
+        .map((a) => {
+          const p5 = a.usage?.primaryRemainingPercent;
+          const p7 = a.usage?.secondaryRemainingPercent;
+          const name = (a.email || "").split("@")[0];
+          const cls = p5 == null || p5 >= 40 ? "" : p5 >= 15 ? " warn" : " low";
+          return `<span class="qpill"><span class="qdot${cls}"></span>${name} ${p5 != null ? Math.round(p5) + "%" : "—"}·${p7 != null ? Math.round(p7) + "%" : "—"}</span>`;
+        })
+        .join("");
+    }
+
+    ["grid", "1", "2", "3", "4"].forEach((m) => {
+      document.getElementById("mode-" + m).onclick = () => {
+        viewMode = m;
+        renderGrid();
+      };
+    });
+
+    window.codexQuad.onSlotUpdated((st) => {
+      slots[st.id] = st;
+      renderPaneHeader(st.id);
+    });
+    window.codexQuad.onEvent(({ slotId, event }) => handleCodexEvent(slotId, event));
+
+    async function boot() {
+      const list = await window.codexQuad.getState();
+      for (const st of list) slots[st.id] = st;
+      renderGrid();
+      await refreshQuotas();
+      setInterval(refreshQuotas, 20000);
+    }
+    boot();
+  </script>
+</body>
+</html>

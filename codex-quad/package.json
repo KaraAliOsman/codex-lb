@@ -1,0 +1,6 @@
+{
+  "name": "codex-quad",
+  "version": "1.0.0",
+  "description": "4 instancias reales y aisladas de Codex CLI en una sola app optimizada sin tocar ~/.codex",
+  "main": "main.js"
+}
