@@ -12,7 +12,7 @@ FROM ghcr.io/soju06/codex-lb:latest
 
 USER root
 COPY --from=uv-bin /uv /usr/local/bin/uv
-RUN uv pip install --python /opt/venv/bin/python "pyjwt[crypto]" "python-multipart" \
+RUN uv pip install --python /opt/venv/bin/python "pyjwt[crypto]" "python-multipart" "pillow" \
     && rm -f /usr/local/bin/uv \
     && python3 -c "import urllib.request, os; urllib.request.urlretrieve('https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64', '/usr/local/bin/cloudflared'); os.chmod('/usr/local/bin/cloudflared', 0o755)"
 COPY --chown=app:app app /app/app
