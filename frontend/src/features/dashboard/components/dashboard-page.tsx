@@ -4,7 +4,7 @@ import { isSnapshotWarming } from "@/schemas/read-snapshot";
 import { Trans, useTranslation } from "react-i18next";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { Columns3, RefreshCw, RotateCcw } from "lucide-react";
+import { Columns3, RefreshCw, RotateCcw, Timer } from "lucide-react";
 
 import { AlertMessage } from "@/components/alert-message";
 import { Button } from "@/components/ui/button";
@@ -174,7 +174,7 @@ export function DashboardPage() {
     enabled: !fullscreenAccounts && dashboardView === "request-logs",
     allowApiKeyFilters: canReadApiKeys,
   });
-  const { resumeMutation, limitWarmupMutation } = useAccountMutations();
+  const { resumeMutation, limitWarmupMutation, startAll5hTimersMutation } = useAccountMutations();
   type ResetCreditDialogTarget = { accountId: string; availableResetCredits: number };
   const resetCreditDialog = useDialogState<ResetCreditDialogTarget>();
 
@@ -505,6 +505,22 @@ export function DashboardPage() {
               value={conversationTimeframe}
               onChange={handleConversationTimeframeChange}
             />
+          ) : null}
+          {canWriteAccounts ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={startAll5hTimersMutation.isPending}
+              onClick={() => startAll5hTimersMutation.mutate()}
+              title="Envía un ping mínimo ('.') a todas las cuentas activas para iniciar su ventana de 5 horas sin gastar cuota"
+            >
+              <Timer
+                className={`mr-1.5 h-4 w-4${startAll5hTimersMutation.isPending ? " animate-spin" : ""}`}
+                aria-hidden="true"
+              />
+              {startAll5hTimersMutation.isPending ? "Iniciando 5h..." : "Iniciar 5h"}
+            </Button>
           ) : null}
           <button
             type="button"

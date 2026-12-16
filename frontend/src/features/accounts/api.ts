@@ -15,6 +15,7 @@ import {
   AccountUsageResetConsumeRequestSchema,
   AccountUsageResetConsumeResponseSchema,
   AccountUsageResetCreditsResponseSchema,
+  AccountWakeupAllResponseSchema,
   AccountTrendsResponseSchema,
   AccountProbeRequestSchema,
   AccountProbeResponseSchema,
@@ -139,6 +140,13 @@ export function probeAccount(accountId: string, payload?: unknown) {
     `${ACCOUNTS_BASE_PATH}/${encodeURIComponent(accountId)}/probe`,
     AccountProbeResponseSchema,
     validated ? { body: validated } : undefined,
+  );
+}
+
+export function startAll5hTimers() {
+  return post(
+    `${ACCOUNTS_BASE_PATH}/start-5h-timers`,
+    AccountWakeupAllResponseSchema,
   );
 }
 

@@ -60,6 +60,8 @@ from app.modules.accounts.schemas import (
     AccountUsageResetConsumeResponse,
     AccountUsageResetCredits,
     AccountUsageResetCreditsResponse,
+    AccountWakeupAllItem,
+    AccountWakeupAllResponse,
     CodexAuthJson,
     CodexAuthTokens,
     OpenCodeAuthJson,
@@ -794,6 +796,68 @@ class AccountsService:
         )
         response._usage_refresh_fetch_succeeded = usage_refresh_fetch_succeeded
         return response
+
+    async def start_all_5h_timers(
+        self,
+        *,
+        model: str | None = "gpt-5.4-mini",
+    ) -> AccountWakeupAllResponse:
+        """Send a minimal 1-dot wakeup ping to every active account to start its 5h quota timer."""
+        all_accounts = await self._repo.list_accounts()
+        active_accounts = [
+            account
+            for account in all_accounts
+            if account.delete_requested_at is None and account.status == AccountStatus.ACTIVE
+        ]
+        results: list[AccountWakeupAllItem] = []
+        started = 0
+        failed = 0
+        for account in active_accounts:
+            try:
+                probe = await self.probe_account(account.id, model=model, mode="wakeup")
+                if probe is not None and probe.probe_status_code == 400 and model is not None:
+                    probe = await self.probe_account(account.id, model=None, mode="wakeup")
+                ok = bool(probe is not None and 200 <= probe.probe_status_code < 300)
+                if ok:
+                    started += 1
+                else:
+                    failed += 1
+                results.append(
+                    AccountWakeupAllItem(
+                        account_id=account.id,
+                        email=account.email,
+                        ok=ok,
+                        probe_status_code=probe.probe_status_code if probe is not None else None,
+                        primary_used_percent_after=probe.primary_used_percent_after if probe is not None else None,
+                        error_message=(
+                            None
+                            if ok
+                            else (
+                                probe.error_message
+                                if probe is not None and probe.error_message
+                                else f"HTTP {probe.probe_status_code}" if probe is not None else "Account not found"
+                            )
+                        ),
+                    )
+                )
+            except Exception as exc:
+                failed += 1
+                results.append(
+                    AccountWakeupAllItem(
+                        account_id=account.id,
+                        email=account.email,
+                        ok=False,
+                        probe_status_code=None,
+                        primary_used_percent_after=None,
+                        error_message=str(exc) or "Warmup ping failed",
+                    )
+                )
+        return AccountWakeupAllResponse(
+            total_accounts=len(active_accounts),
+            started=started,
+            failed=failed,
+            results=results,
+        )
 
     async def _latest_usage_percents(self, account_id: str) -> tuple[float | None, float | None]:
         if self._usage_repo is None:

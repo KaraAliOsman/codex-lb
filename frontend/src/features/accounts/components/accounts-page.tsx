@@ -1,10 +1,12 @@
 import { Suspense, lazy, useCallback, useMemo, useState } from "react";
+import { Timer } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { AlertMessage } from "@/components/alert-message";
 import { LoadingOverlay } from "@/components/layout/loading-overlay";
+import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useDialogState } from "@/hooks/use-dialog-state";
 import { AccountDetail } from "@/features/accounts/components/account-detail";
@@ -78,6 +80,7 @@ export function AccountsPage() {
     routingPolicyMutation,
     exportAuthMutation,
     redeemAllResetCreditsMutation,
+    startAll5hTimersMutation,
   } = useAccounts();
   const { settingsQuery } = useSettings();
   const canWrite = usePermission("accounts:write");
@@ -182,11 +185,29 @@ export function AccountsPage() {
   return (
     <div className="animate-fade-in-up space-y-6">
       {/* Page header */}
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">{t("accounts.page.title")}</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          {t("accounts.page.subtitle")}
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">{t("accounts.page.title")}</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {t("accounts.page.subtitle")}
+          </p>
+        </div>
+        {canWrite ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={startAll5hTimersMutation.isPending || accounts.length === 0}
+            onClick={() => startAll5hTimersMutation.mutate()}
+            title="Envía un ping mínimo ('.') a cada cuenta activa para arrancar su contador de 5 horas sin gastar cuota"
+          >
+            <Timer
+              className={`mr-1.5 h-4 w-4${startAll5hTimersMutation.isPending ? " animate-spin" : ""}`}
+              aria-hidden="true"
+            />
+            {startAll5hTimersMutation.isPending ? "Iniciando 5h..." : "Iniciar contador 5h"}
+          </Button>
+        ) : null}
       </div>
 
       {settingsQuery.data ? (

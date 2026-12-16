@@ -47,6 +47,7 @@ from app.modules.accounts.schemas import (
     AccountUsageResetConsumeRequest,
     AccountUsageResetConsumeResponse,
     AccountUsageResetCreditsResponse,
+    AccountWakeupAllResponse,
 )
 from app.modules.accounts.service import (
     AccountNotProbableError,
@@ -108,6 +109,14 @@ async def list_accounts(
         runtime_provider=get_proxy_service_for_app(request.app).account_runtime_snapshot,
     )
     return AccountsResponse(accounts=accounts)
+
+
+@router.post("/start-5h-timers", response_model=AccountWakeupAllResponse)
+async def start_all_5h_timers(
+    _write_access=Depends(require_dashboard_permission(Permission.ACCOUNTS_WRITE)),
+    context: AccountsContext = Depends(get_accounts_context),
+) -> AccountWakeupAllResponse:
+    return await context.service.start_all_5h_timers()
 
 
 @router.get(

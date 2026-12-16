@@ -247,6 +247,22 @@ class AccountProbeResponse(DashboardModel):
         return self._usage_refresh_fetch_succeeded is True
 
 
+class AccountWakeupAllItem(DashboardModel):
+    account_id: str
+    email: str | None = None
+    ok: bool
+    probe_status_code: int | None = None
+    primary_used_percent_after: float | None = None
+    error_message: str | None = None
+
+
+class AccountWakeupAllResponse(DashboardModel):
+    total_accounts: int
+    started: int
+    failed: int
+    results: list[AccountWakeupAllItem] = Field(default_factory=list)
+
+
 class AccountUsageResetConsumeRequest(DashboardModel):
     redeem_request_id: str | None = None
 

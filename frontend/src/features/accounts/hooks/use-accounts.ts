@@ -17,6 +17,7 @@ import {
   probeAccount,
   reactivateAccount,
   setAccountAlias,
+  startAll5hTimers,
   updateAccount,
   updateAccountLimitWarmup,
   updateAccountRoutingPolicy,
@@ -312,6 +313,25 @@ export function useAccountMutations() {
     },
   });
 
+  const startAll5hTimersMutation = useMutation({
+    mutationFn: () => startAll5hTimers(),
+    onSuccess: (data) => {
+      if (data.totalAccounts === 0) {
+        toast.info("No hay cuentas activas para iniciar el contador de 5h.");
+      } else if (data.failed === 0) {
+        toast.success(`Contador de 5h iniciado en ${data.started}/${data.totalAccounts} cuentas`);
+      } else if (data.started === 0) {
+        toast.error(`No se pudo iniciar el contador de 5h (${data.failed} fallos)`);
+      } else {
+        toast.warning(`Contador de 5h iniciado en ${data.started}/${data.totalAccounts} cuentas (${data.failed} fallos)`);
+      }
+      void invalidateAccountRelatedQueries(queryClient);
+    },
+    onError: (error: Error) => {
+      toast.error(error.message || "Error al iniciar el contador de 5h");
+    },
+  });
+
   return {
     importMutation,
     pauseMutation,
@@ -326,6 +346,7 @@ export function useAccountMutations() {
     updateMutation,
     resetCreditConsumeMutation,
     redeemAllResetCreditsMutation,
+    startAll5hTimersMutation,
   };
 }
 

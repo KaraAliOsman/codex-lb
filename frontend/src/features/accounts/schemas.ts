@@ -235,6 +235,22 @@ export const AccountProbeResponseSchema = z.object({
   errorMessage: z.string().nullable().optional(),
 });
 
+export const AccountWakeupAllItemSchema = z.object({
+  accountId: z.string(),
+  email: z.string().nullable().optional(),
+  ok: z.boolean(),
+  probeStatusCode: z.number().int().nullable().optional(),
+  primaryUsedPercentAfter: z.number().nullable().optional(),
+  errorMessage: z.string().nullable().optional(),
+});
+
+export const AccountWakeupAllResponseSchema = z.object({
+  totalAccounts: z.number().int().nonnegative(),
+  started: z.number().int().nonnegative(),
+  failed: z.number().int().nonnegative(),
+  results: z.array(AccountWakeupAllItemSchema),
+});
+
 export const AccountUsageResetConsumeRequestSchema = z.object({
   redeemRequestId: z.string().trim().min(1).optional(),
 });
