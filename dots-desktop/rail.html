@@ -21,14 +21,24 @@
       flex-direction: column;
       align-items: center;
       justify-content: space-between;
-      padding: 12px 0;
+      padding: 10px 0;
       border-right: 1px solid rgba(255, 255, 255, 0.07);
     }
+    .slots-scroll {
+      flex: 1 1 auto;
+      min-height: 0;
+      width: 100%;
+      overflow-y: auto;
+      overflow-x: hidden;
+      padding: 2px 0;
+      scrollbar-width: none;
+    }
+    .slots-scroll::-webkit-scrollbar { display: none; }
     .group {
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 10px;
+      gap: 9px;
       width: 100%;
     }
     .slot-wrap {
@@ -109,6 +119,16 @@
       background: #10b981;
       border: 2px solid #111111;
     }
+    .reauth-dot {
+      position: absolute;
+      top: 1px;
+      right: 9px;
+      width: 9px;
+      height: 9px;
+      border-radius: 999px;
+      background: #ef4444;
+      border: 2px solid #111111;
+    }
 
     .sep {
       width: 28px;
@@ -148,10 +168,13 @@
 </head>
 <body>
   <div class="rail">
-    <div class="group" id="slots"></div>
+    <div class="slots-scroll">
+      <div class="group" id="slots"></div>
+    </div>
 
-    <div class="group">
+    <div class="group" style="flex-shrink:0;">
       <div class="sep"></div>
+      <button class="icon-btn" id="btn-timers" title="Iniciar contadores 5h en cuentas activas">⚡</button>
       <button class="icon-btn" id="btn-split" title="Comparar 2 Dots lado a lado">◫</button>
       <button class="icon-btn" id="btn-dashboard" title="Codex LB — Cuotas y Pool (Ctrl+0)">LB</button>
       <button class="icon-btn" id="btn-reload" title="Recargar vista actual">↻</button>
@@ -184,9 +207,13 @@
       const unreadSet = new Set(state.unread || []);
 
       state.slots.forEach((slot, idx) => {
-        const acc = accounts[idx] || null;
+        const acc =
+          (slot.accountId ? accounts.find((a) => a.accountId === slot.accountId) : null) ||
+          accounts[idx] ||
+          null;
         const p5 = acc?.usage?.primaryRemainingPercent ?? null;
         const p7 = acc?.usage?.secondaryRemainingPercent ?? null;
+        const needsReauth = acc?.status === "reauth_required" || acc?.status === "deactivated";
         const isPrimary = state.activeTab === slot.key;
         const isSecond = state.splitSecond === slot.key;
 
@@ -194,15 +221,15 @@
         const circ = 2 * Math.PI * r;
         const ratio = p5 !== null ? Math.max(0.04, Math.min(1, p5 / 100)) : 1;
         const offset = circ * (1 - ratio);
-        const stroke = ringColor(p5, slot.color);
+        const stroke = needsReauth ? "#ef4444" : ringColor(p5, slot.color);
 
         const wrap = document.createElement("div");
         wrap.className = "slot-wrap" + (isPrimary ? " active" : isSecond ? " split" : "");
         wrap.title = [
           `${slot.name} (Ctrl+${slot.key})`,
-          acc ? `${acc.email}` : "Cuenta independiente",
+          acc ? `${acc.email} [${acc.status}]` : "Cuenta independiente",
           p5 !== null ? `5h: ${Math.round(p5)}% · 7d: ${Math.round(p7 ?? 0)}%` : "",
-          "Clic derecho para renombrar",
+          needsReauth ? "⚠ Clic derecho para reconectar OAuth" : "Clic derecho: renombrar o reconectar OAuth",
         ].filter(Boolean).join("\n");
 
         wrap.innerHTML = `
@@ -215,9 +242,9 @@
             </svg>
             <span class="avatar-text">${initials(slot.name, slot.key)}</span>
           </button>
-          ${unreadSet.has(slot.key) ? '<span class="unread-dot"></span>' : ""}
+          ${needsReauth ? '<span class="reauth-dot"></span>' : unreadSet.has(slot.key) ? '<span class="unread-dot"></span>' : ""}
           <span class="slot-label">${slot.name}</span>
-          ${p5 !== null ? `<span class="pct-tag">${Math.round(p5)}%</span>` : ""}
+          ${needsReauth ? '<span class="pct-tag" style="color:#f87171;">auth</span>' : p5 !== null ? `<span class="pct-tag">${Math.round(p5)}%</span>` : ""}
         `;
 
         wrap.onclick = async () => {
@@ -226,11 +253,7 @@
         };
         wrap.oncontextmenu = async (e) => {
           e.preventDefault();
-          const next = prompt(`Nombre / función para Dot #${slot.key}:`, slot.name);
-          if (next && next.trim()) {
-            state = await window.dotsShell.renameSlot(slot.key, next.trim());
-            render();
-          }
+          await window.dotsShell.showSlotMenu(slot.key);
         };
 
         box.appendChild(wrap);
@@ -259,6 +282,13 @@
       }
     }
 
+    document.getElementById("btn-timers").onclick = async () => {
+      const btn = document.getElementById("btn-timers");
+      btn.textContent = "…";
+      await window.dotsShell.start5hTimers();
+      await refreshQuotas();
+      btn.textContent = "⚡";
+    };
     document.getElementById("btn-split").onclick = async () => {
       state = await window.dotsShell.toggleSplit();
       render();

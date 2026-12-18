@@ -1,4 +1,4 @@
-const { app, BaseWindow, WebContentsView, ipcMain, session, shell, Tray, Menu, nativeImage } = require("electron");
+const { app, BaseWindow, BrowserWindow, WebContentsView, ipcMain, session, shell, Tray, Menu, nativeImage, clipboard } = require("electron");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -8,6 +8,7 @@ const CODEX_LB_URL = process.env.CODEX_LB_URL || "http://127.0.0.1:2455";
 const CHATGPT_URL = "https://chatgpt.com/";
 const STATE_DIR = path.join(os.homedir(), ".codex-lb");
 const STATE_FILE = path.join(STATE_DIR, "dots-app-state.json");
+const SLOT_PALETTE = ["#10b981", "#3b82f6", "#8b5cf6", "#f59e0b", "#ec4899", "#06b6d4", "#f97316"];
 
 const CLEAN_CHROME_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
@@ -24,6 +25,7 @@ let railView = null;
 let dashboardView = null;
 let tray = null;
 let isQuitting = false;
+let latestOverviewAccounts = [];
 
 const dotViews = new Map(); // slotKey -> WebContentsView
 const unreadSlots = new Set(); // slotKeys whose title changed in background
@@ -400,18 +402,244 @@ ipcMain.handle("dots:reloadActive", () => {
   return true;
 });
 
-ipcMain.handle("dots:fetchOverview", async () => {
+function shortSlotLabel(account, fallback) {
+  const name = String(account?.displayName || account?.email || "").trim();
+  if (!name) return fallback;
+  const at = name.indexOf("@");
+  return (at > 0 ? name.slice(0, at) : name).slice(0, 18);
+}
+
+function syncSlotsWithAccounts(accounts) {
+  if (!Array.isArray(accounts) || accounts.length === 0) return false;
+  latestOverviewAccounts = accounts;
+  let changed = false;
+
+  const byAccountId = new Map(accounts.map((a) => [a.accountId, a]));
+  const boundIds = new Set(appState.slots.map((s) => s.accountId).filter(Boolean));
+
+  // Bind any legacy un-bound slots to unbound accounts in order without discarding custom partitions
+  for (const slot of appState.slots) {
+    if (slot.accountId && !byAccountId.has(slot.accountId)) {
+      slot.accountId = null;
+      slot.email = null;
+      changed = true;
+    }
+    if (!slot.accountId) {
+      const nextAcc = accounts.find((a) => !boundIds.has(a.accountId));
+      if (nextAcc) {
+        slot.accountId = nextAcc.accountId;
+        slot.email = nextAcc.email;
+        if (/^Dot \d+$/i.test(slot.name || "")) {
+          slot.name = shortSlotLabel(nextAcc, slot.name);
+        }
+        boundIds.add(nextAcc.accountId);
+        changed = true;
+      }
+    } else {
+      const matched = byAccountId.get(slot.accountId);
+      if (matched) {
+        if (slot.email !== matched.email) {
+          slot.email = matched.email;
+          changed = true;
+        }
+        if (/^Dot \d+$/i.test(slot.name || "")) {
+          slot.name = shortSlotLabel(matched, slot.name);
+          changed = true;
+        }
+      }
+    }
+  }
+
+  // Append missing accounts from codex-lb so all 7+ accounts are visible
+  const existingKeys = new Set(appState.slots.map((s) => String(s.key)));
+  let nextNum = 1;
+  for (const acc of accounts) {
+    if (boundIds.has(acc.accountId)) continue;
+    while (existingKeys.has(String(nextNum))) nextNum += 1;
+    const key = String(nextNum);
+    existingKeys.add(key);
+    appState.slots.push({
+      key,
+      accountId: acc.accountId,
+      email: acc.email,
+      name: shortSlotLabel(acc, `Dot ${key}`),
+      color: SLOT_PALETTE[(appState.slots.length) % SLOT_PALETTE.length],
+    });
+    boundIds.add(acc.accountId);
+    changed = true;
+  }
+
+  if (changed) {
+    savePersistedState();
+    broadcastState();
+  }
+  return changed;
+}
+
+async function fetchOverviewPayload() {
   try {
     const res = await fetch(`${CODEX_LB_URL}/api/dashboard/overview?timeframe=7d`);
     if (!res.ok) return null;
-    return await res.json();
+    const payload = await res.json();
+    if (payload && Array.isArray(payload.accounts)) {
+      syncSlotsWithAccounts(payload.accounts);
+    }
+    return payload;
   } catch {
     return null;
+  }
+}
+
+async function openReauthForSlot(slotKey) {
+  const slot = appState.slots.find((s) => s.key === String(slotKey));
+  if (!slot) return { ok: false, error: "Slot no encontrado" };
+  if (!slot.accountId) {
+    await fetchOverviewPayload();
+  }
+  if (slot.email) {
+    clipboard.writeText(slot.email);
+  }
+  const body = slot.accountId
+    ? { accountId: slot.accountId, forceMethod: "browser" }
+    : { forceMethod: "browser" };
+  const startRes = await fetch(`${CODEX_LB_URL}/api/oauth/start`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!startRes.ok) {
+    return { ok: false, error: `HTTP ${startRes.status}` };
+  }
+  const started = await startRes.json();
+  if (!started.authorizationUrl) {
+    return { ok: false, error: "No authorizationUrl returned" };
+  }
+
+  const partSession = session.fromPartition(`persist:codex-lb-dot-${slot.key}`);
+  partSession.setUserAgent(CLEAN_CHROME_UA);
+  const authWin = new BrowserWindow({
+    width: 560,
+    height: 760,
+    title: `Reconectar ${slot.email || slot.name} — codex-lb`,
+    autoHideMenuBar: true,
+    webPreferences: {
+      session: partSession,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  authWin.webContents.setUserAgent(CLEAN_CHROME_UA);
+  authWin.webContents.setWindowOpenHandler(({ url }) => ({
+    action: "allow",
+    overrideBrowserWindowOptions: {
+      width: 540,
+      height: 700,
+      autoHideMenuBar: true,
+      webPreferences: {
+        session: partSession,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    },
+  }));
+  authWin.loadURL(started.authorizationUrl);
+
+  const flowId = started.flowId;
+  const poll = setInterval(async () => {
+    if (authWin.isDestroyed()) {
+      clearInterval(poll);
+      return;
+    }
+    try {
+      const stRes = await fetch(`${CODEX_LB_URL}/api/oauth/status?flowId=${encodeURIComponent(flowId || "")}`);
+      if (!stRes.ok) return;
+      const st = await stRes.json();
+      if (st.status === "success") {
+        clearInterval(poll);
+        await fetch(`${CODEX_LB_URL}/api/oauth/complete`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ flowId }),
+        });
+        await fetchOverviewPayload();
+        dotViews.get(slot.key)?.webContents.reload();
+        if (!authWin.isDestroyed()) authWin.close();
+      } else if (st.status === "error") {
+        clearInterval(poll);
+      }
+    } catch {}
+  }, 1500);
+  authWin.on("closed", () => clearInterval(poll));
+  return { ok: true, email: slot.email || slot.name };
+}
+
+ipcMain.handle("dots:fetchOverview", fetchOverviewPayload);
+ipcMain.handle("dots:syncAccounts", async () => {
+  await fetchOverviewPayload();
+  return { ...appState, unread: Array.from(unreadSlots), accounts: latestOverviewAccounts };
+});
+ipcMain.handle("dots:reauthSlot", async (_e, slotKey) => openReauthForSlot(slotKey));
+ipcMain.handle("dots:showSlotMenu", (_e, slotKey) => {
+  const slot = appState.slots.find((s) => s.key === String(slotKey));
+  if (!slot || !win) return false;
+  const menu = Menu.buildFromTemplate([
+    { label: `${slot.name}${slot.email ? ` (${slot.email})` : ""}`, enabled: false },
+    { type: "separator" },
+    {
+      label: "Reconectar OAuth en codex-lb",
+      click: () => {
+        openReauthForSlot(slot.key);
+      },
+    },
+    ...(slot.email
+      ? [
+          {
+            label: "Copiar correo al portapapeles",
+            click: () => clipboard.writeText(slot.email),
+          },
+        ]
+      : []),
+    {
+      label: "Comparar en vista dividida",
+      click: () => {
+        if (appState.activeTab === "dashboard") {
+          appState.activeTab = appState.slots[0]?.key || "1";
+        }
+        if (slot.key !== appState.activeTab) {
+          appState.splitSecond = appState.splitSecond === slot.key ? null : slot.key;
+          savePersistedState();
+          layoutViews();
+          broadcastState();
+        }
+      },
+    },
+    {
+      label: "Recargar este Dot",
+      click: () => dotViews.get(slot.key)?.webContents.reload(),
+    },
+  ]);
+  menu.popup({ window: win });
+  return true;
+});
+ipcMain.handle("dots:start5hTimers", async () => {
+  try {
+    const res = await fetch(`${CODEX_LB_URL}/api/accounts/start-5h-timers`, { method: "POST" });
+    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+    const data = await res.json();
+    await fetchOverviewPayload();
+    return { ok: true, ...data };
+  } catch (err) {
+    return { ok: false, error: String(err) };
   }
 });
 
 app.on("second-instance", () => showWindow());
-app.whenReady().then(createWindow);
+app.whenReady().then(async () => {
+  await fetchOverviewPayload();
+  createWindow();
+});
 app.on("window-all-closed", () => {
   if (isQuitting) app.quit();
 });

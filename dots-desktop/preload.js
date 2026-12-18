@@ -8,5 +8,9 @@ contextBridge.exposeInMainWorld("dotsShell", {
   addSlot: () => ipcRenderer.invoke("dots:addSlot"),
   reloadActive: () => ipcRenderer.invoke("dots:reloadActive"),
   fetchOverview: () => ipcRenderer.invoke("dots:fetchOverview"),
+  syncAccounts: () => ipcRenderer.invoke("dots:syncAccounts"),
+  reauthSlot: (slotKey) => ipcRenderer.invoke("dots:reauthSlot", slotKey),
+  showSlotMenu: (slotKey) => ipcRenderer.invoke("dots:showSlotMenu", slotKey),
+  start5hTimers: () => ipcRenderer.invoke("dots:start5hTimers"),
   onStateChanged: (cb) => ipcRenderer.on("dots:stateChanged", (_e, st) => cb(st)),
 });
