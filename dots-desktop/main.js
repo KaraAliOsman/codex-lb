@@ -1,4 +1,5 @@
 const { app, BaseWindow, BrowserWindow, WebContentsView, ipcMain, session, shell, Tray, Menu, nativeImage, clipboard } = require("electron");
+const { spawn } = require("child_process");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -580,13 +581,32 @@ ipcMain.handle("dots:syncAccounts", async () => {
   await fetchOverviewPayload();
   return { ...appState, unread: Array.from(unreadSlots), accounts: latestOverviewAccounts };
 });
+function launchLocalCodexDot(slotKey) {
+  const idx = appState.slots.findIndex((s) => s.key === String(slotKey));
+  if (idx < 0) return false;
+  const scriptPath = path.resolve(__dirname, "..", "scripts", "launch-local-codex-dots.ps1");
+  if (!fs.existsSync(scriptPath)) return false;
+  spawn("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath, "-LaunchSlot", String(idx + 1)], {
+    detached: true,
+    stdio: "ignore",
+  }).unref();
+  return true;
+}
+
 ipcMain.handle("dots:reauthSlot", async (_e, slotKey) => openReauthForSlot(slotKey));
+ipcMain.handle("dots:launchLocalSlot", (_e, slotKey) => launchLocalCodexDot(slotKey));
 ipcMain.handle("dots:showSlotMenu", (_e, slotKey) => {
   const slot = appState.slots.find((s) => s.key === String(slotKey));
   if (!slot || !win) return false;
   const menu = Menu.buildFromTemplate([
     { label: `${slot.name}${slot.email ? ` (${slot.email})` : ""}`, enabled: false },
     { type: "separator" },
+    {
+      label: "Abrir como Dot Local en PC (ChatGPT.exe)",
+      click: () => {
+        launchLocalCodexDot(slot.key);
+      },
+    },
     {
       label: "Reconectar OAuth en codex-lb",
       click: () => {
