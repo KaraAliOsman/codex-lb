@@ -15,9 +15,15 @@ def build_chatgpt_auth_headers(
     account-id header is omitted when the id is a synthetic ``email_``/``local_``
     prefix, matching upstream behavior. An active request id (if any) is attached.
     """
+    from app.core.clients.codex_version import get_codex_version_cache
+    from app.core.clients.proxy import build_codex_user_agent
+
+    client_version = get_codex_version_cache().cached_version_or_default()
     headers: dict[str, str] = {
         "Authorization": f"Bearer {access_token}",
         "Accept": "application/json",
+        "originator": "codex_cli_rs",
+        "User-Agent": build_codex_user_agent(client_version),
     }
     request_id = get_request_id()
     if request_id:

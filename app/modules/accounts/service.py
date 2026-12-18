@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
@@ -800,9 +801,9 @@ class AccountsService:
     async def start_all_5h_timers(
         self,
         *,
-        model: str | None = "gpt-5.4-mini",
+        model: str | None = None,
     ) -> AccountWakeupAllResponse:
-        """Send a minimal 1-dot wakeup ping to every active account to start its 5h quota timer."""
+        """Send a minimal, canonical Codex completion ping to active accounts whose 5h timer is idle."""
         all_accounts = await self._repo.list_accounts()
         active_accounts = [
             account
@@ -812,11 +813,29 @@ class AccountsService:
         results: list[AccountWakeupAllItem] = []
         started = 0
         failed = 0
+        probed_any = False
         for account in active_accounts:
             try:
-                probe = await self.probe_account(account.id, model=model, mode="wakeup")
+                primary_before, _ = await self._latest_usage_percents(account.id)
+                if primary_before is not None and primary_before > 0.0:
+                    started += 1
+                    results.append(
+                        AccountWakeupAllItem(
+                            account_id=account.id,
+                            email=account.email,
+                            ok=True,
+                            probe_status_code=200,
+                            primary_used_percent_after=primary_before,
+                            error_message=None,
+                        )
+                    )
+                    continue
+                if probed_any:
+                    await asyncio.sleep(1.5)
+                probed_any = True
+                probe = await self.probe_account(account.id, model=model, mode="completion")
                 if probe is not None and probe.probe_status_code == 400 and model is not None:
-                    probe = await self.probe_account(account.id, model=None, mode="wakeup")
+                    probe = await self.probe_account(account.id, model=None, mode="completion")
                 ok = bool(probe is not None and 200 <= probe.probe_status_code < 300)
                 if ok:
                     started += 1

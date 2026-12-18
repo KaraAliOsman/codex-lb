@@ -1040,7 +1040,11 @@ class UsageUpdater:
     async def _deactivate_for_client_error(self, account: Account, exc: UsageFetchError) -> None:
         if not self._auth_manager:
             return
-        reason = f"Usage API error: HTTP {exc.status_code} - {exc.message}"
+        reason = (
+            PERMANENT_FAILURE_CODES[exc.code]
+            if exc.code in PERMANENT_FAILURE_CODES
+            else f"Usage API error: HTTP {exc.status_code} - {exc.message}"
+        )
         status = (
             account_status_for_permanent_failure(exc.code)
             if exc.code in PERMANENT_FAILURE_CODES
@@ -1058,7 +1062,9 @@ class UsageUpdater:
         await self._auth_manager._repo.update_status(account.id, status, reason)
         account.status = status
         account.deactivation_reason = reason
-        if status == AccountStatus.DEACTIVATED:
+        if status == AccountStatus.DEACTIVATED or (
+            status == AccountStatus.REAUTH_REQUIRED and reauth_reason_blocks_routing(reason)
+        ):
             mark_account_routing_unavailable(account.id)
         get_account_selection_cache().invalidate()
 
