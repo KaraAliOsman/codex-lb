@@ -11,7 +11,8 @@
 
 param(
     [string]$BaseUrl = "http://127.0.0.1:2455",
-    [int]$LaunchSlot = 0
+    [int]$LaunchSlot = 0,
+    [switch]$CheckOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -36,8 +37,9 @@ function Get-AccountsList {
     if ($accounts.Count -gt 0) {
         $idx = 1
         foreach ($a in $accounts) {
-            $safeId = ($a.accountId -replace '[^a-zA-Z0-9_-]', '_').Substring(0, [Math]::Min(18, $a.accountId.Length))
-            $dir = Join-Path $ProfilesRoot ("slot-$idx-$safeId")
+            $emailPrefix = (($a.email -split '@')[0] -replace '[^a-zA-Z0-9_-]', '_')
+            if (-not $emailPrefix) { $emailPrefix = "slot$idx" }
+            $dir = Join-Path $ProfilesRoot ("dot-$emailPrefix")
             $codexHome = Join-Path $dir "codex-home"
             $userData = Join-Path $dir "user-data"
             $cfgPath = Join-Path $codexHome "config.toml"
@@ -221,6 +223,16 @@ function Start-LocalDotInstance {
     if ($Account.Email -match '@') {
         Write-Host "       Correo copiado al portapapeles (Ctrl+V si es tu primer login)." -ForegroundColor DarkGray
     }
+}
+
+if ($CheckOnly) {
+    $all = Get-AccountsList
+    foreach ($acc in $all) {
+        Sync-Profile -Account $acc -UsePool $acc.PoolMode
+        $hasCookie = Test-Path (Join-Path $acc.UserData "Default\Network\Cookies")
+        Write-Output ("[{0}] {1} | status={2} | dir={3} | loggedIn={4}" -f $acc.Index, $acc.Email, $acc.Status, $acc.BaseDir, $hasCookie)
+    }
+    exit 0
 }
 
 if ($LaunchSlot -gt 0) {
