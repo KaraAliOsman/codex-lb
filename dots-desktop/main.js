@@ -1,20 +1,24 @@
-const { app, BaseWindow, BrowserWindow, WebContentsView, ipcMain, session, shell, Tray, Menu, nativeImage, clipboard } = require("electron");
-const { spawn } = require("child_process");
+const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, clipboard, shell } = require("electron");
+const { execFile, spawn } = require("child_process");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
-const RAIL_WIDTH = 66;
 const CODEX_LB_URL = process.env.CODEX_LB_URL || "http://127.0.0.1:2455";
-const CHATGPT_URL = "https://chatgpt.com/";
-const STATE_DIR = path.join(os.homedir(), ".codex-lb");
-const STATE_FILE = path.join(STATE_DIR, "dots-app-state.json");
-const SLOT_PALETTE = ["#10b981", "#3b82f6", "#8b5cf6", "#f59e0b", "#ec4899", "#06b6d4", "#f97316"];
+const HOME_DIR = os.homedir();
+const SOURCE_CODEX_HOME = path.join(HOME_DIR, ".codex");
+const STATE_DIR = path.join(HOME_DIR, ".codex-lb");
+const PROFILES_ROOT = path.join(STATE_DIR, "codex-profiles");
+const STUDIO_STATE_FILE = path.join(STATE_DIR, "dots-studio-state.json");
+const DESKTOP_EXE = path.join(
+  process.env.LOCALAPPDATA || path.join(HOME_DIR, "AppData", "Local"),
+  "Microsoft",
+  "WindowsApps",
+  "chatgpt-desktop.exe"
+);
 
-const CLEAN_CHROME_UA =
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
+const PALETTE = ["#10b981", "#3b82f6", "#8b5cf6", "#f59e0b", "#ec4899", "#06b6d4", "#f97316"];
 
-// Single-instance lock so clicking the Start Menu shortcut focuses the warm window in <20ms
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
@@ -22,270 +26,418 @@ if (!gotLock) {
 }
 
 let win = null;
-let railView = null;
-let dashboardView = null;
 let tray = null;
 let isQuitting = false;
-let latestOverviewAccounts = [];
 
-const dotViews = new Map(); // slotKey -> WebContentsView
-const unreadSlots = new Set(); // slotKeys whose title changed in background
-
-function loadPersistedState() {
+function loadStudioState() {
   try {
-    if (fs.existsSync(STATE_FILE)) {
-      const parsed = JSON.parse(fs.readFileSync(STATE_FILE, "utf8"));
-      if (Array.isArray(parsed.slots) && parsed.slots.length > 0) {
+    if (fs.existsSync(STUDIO_STATE_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(STUDIO_STATE_FILE, "utf8"));
+      if (parsed && typeof parsed === "object") {
         return {
-          slots: parsed.slots,
-          activeTab: parsed.activeTab || parsed.slots[0].key,
-          splitSecond: parsed.splitSecond || null,
-          railCollapsed: Boolean(parsed.railCollapsed),
+          metaByEmail: parsed.metaByEmail || {},
+          lastConnectorSyncAt: parsed.lastConnectorSyncAt || null,
         };
       }
     }
   } catch {}
+  return { metaByEmail: {}, lastConnectorSyncAt: null };
+}
+
+let studioState = loadStudioState();
+
+function saveStudioState() {
+  try {
+    fs.mkdirSync(STATE_DIR, { recursive: true });
+    fs.writeFileSync(STUDIO_STATE_FILE, JSON.stringify(studioState, null, 2), "utf8");
+  } catch {}
+}
+
+function profileFolderName(email) {
+  const prefix = String(email || "dot").split("@")[0].replace(/[^a-zA-Z0-9_-]/g, "_") || "dot";
+  return `dot-${prefix}`;
+}
+
+function profilePaths(email) {
+  const baseDir = path.join(PROFILES_ROOT, profileFolderName(email));
   return {
-    slots: [
-      { key: "1", name: "Dot 1", color: "#10b981" },
-      { key: "2", name: "Dot 2", color: "#3b82f6" },
-      { key: "3", name: "Dot 3", color: "#8b5cf6" },
-      { key: "4", name: "Dot 4", color: "#f59e0b" },
-    ],
-    activeTab: "1",
-    splitSecond: null, // null = single fullscreen focus, or slotKey for 2-way compare
-    railCollapsed: false,
+    baseDir,
+    codexHome: path.join(baseDir, "codex-home"),
+    userData: path.join(baseDir, "user-data"),
   };
 }
 
-let appState = loadPersistedState();
+function extractReusableConfigSections(srcCfgPath) {
+  if (!fs.existsSync(srcCfgPath)) return "";
+  const lines = fs.readFileSync(srcCfgPath, "utf8").split(/\r?\n/);
+  const out = [];
+  let keep = false;
 
-function savePersistedState() {
-  try {
-    fs.mkdirSync(STATE_DIR, { recursive: true });
-    fs.writeFileSync(STATE_FILE, JSON.stringify(appState, null, 2), "utf8");
-  } catch {}
-}
-
-function broadcastState() {
-  if (railView && !railView.webContents.isDestroyed()) {
-    railView.webContents.send("dots:stateChanged", {
-      ...appState,
-      unread: Array.from(unreadSlots),
-    });
+  for (const line of lines) {
+    const t = line.trim();
+    const match = t.match(/^\[([^\]]+)\]$/);
+    if (match) {
+      const sec = match[1].trim();
+      keep =
+        sec === "features" ||
+        sec === "windows" ||
+        (sec.startsWith("mcp_servers.") && !sec.startsWith("mcp_servers.node_repl")) ||
+        (sec.startsWith("plugins.") && sec.includes("@openai-curated"));
+      if (keep) {
+        out.push("", line);
+      }
+      continue;
+    }
+    if (keep) out.push(line);
   }
+  return out.join("\n").trim();
 }
 
-function createDotView(slotKey) {
-  const partSession = session.fromPartition(`persist:codex-lb-dot-${slotKey}`);
-  partSession.setUserAgent(CLEAN_CHROME_UA);
+function extractLocalGeneratedSections(dstCfgPath) {
+  if (!fs.existsSync(dstCfgPath)) return "";
+  const lines = fs.readFileSync(dstCfgPath, "utf8").split(/\r?\n/);
+  const out = [];
+  let keep = false;
 
-  const view = new WebContentsView({
-    webPreferences: {
-      session: partSession,
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      backgroundThrottling: true, // Keep idle Dots near 0% CPU
-    },
-  });
-
-  view.webContents.setUserAgent(CLEAN_CHROME_UA);
-
-  view.webContents.on("page-title-updated", () => {
-    if (appState.activeTab !== slotKey && appState.splitSecond !== slotKey) {
-      unreadSlots.add(slotKey);
-      broadcastState();
+  for (const line of lines) {
+    const t = line.trim();
+    const match = t.match(/^\[([^\]]+)\]$/);
+    if (match) {
+      const sec = match[1].trim();
+      keep =
+        (sec.startsWith("plugins.") && !sec.includes("@openai-curated")) ||
+        sec.startsWith("marketplaces.") ||
+        sec.startsWith("mcp_servers.node_repl") ||
+        sec.startsWith("desktop") ||
+        sec.startsWith("projects.") ||
+        sec.startsWith("hooks.") ||
+        sec === "tui";
+      if (keep) {
+        out.push("", line);
+      }
+      continue;
     }
-  });
+    if (keep) out.push(line);
+  }
+  return out.join("\n").trim();
+}
 
-  // Global keyboard shortcuts work even when focus is inside a ChatGPT view
-  view.webContents.on("before-input-event", (event, input) => {
-    if (handleGlobalShortcut(input)) {
-      event.preventDefault();
+function copyDirRecursive(src, dst) {
+  if (!fs.existsSync(src)) return;
+  fs.mkdirSync(dst, { recursive: true });
+  fs.cpSync(src, dst, { recursive: true, force: true });
+}
+
+function inspectSourceConnectors() {
+  const srcCfg = path.join(SOURCE_CODEX_HOME, "config.toml");
+  const mcpServers = [];
+  const enabledPlugins = [];
+  if (fs.existsSync(srcCfg)) {
+    const lines = fs.readFileSync(srcCfg, "utf8").split(/\r?\n/);
+    for (const line of lines) {
+      const t = line.trim();
+      const mcp = t.match(/^\[mcp_servers\.([^\.\]]+)\]$/);
+      if (mcp && mcp[1] !== "node_repl") {
+        mcpServers.push(mcp[1]);
+      }
+      const plg = t.match(/^\[plugins\."([^"]+)"\]$/);
+      if (plg && !plg[1].endsWith("@openai-bundled") && !plg[1].endsWith("@openai-primary-runtime")) {
+        enabledPlugins.push(plg[1]);
+      }
     }
-  });
+  }
 
-  view.webContents.setWindowOpenHandler(({ url }) => {
+  const remoteApps = [];
+  const remoteDir = path.join(SOURCE_CODEX_HOME, "plugins", "cache", "openai-curated-remote");
+  if (fs.existsSync(remoteDir)) {
+    for (const entry of fs.readdirSync(remoteDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      let label = entry.name;
+      try {
+        const subdirs = fs
+          .readdirSync(path.join(remoteDir, entry.name), { withFileTypes: true })
+          .filter((d) => d.isDirectory());
+        for (const sub of subdirs) {
+          const pjson = path.join(remoteDir, entry.name, sub.name, ".codex-plugin", "plugin.json");
+          const mjson = path.join(remoteDir, entry.name, sub.name, ".mcp.json");
+          const mjson2 = path.join(remoteDir, entry.name, sub.name, "mcp.json");
+          const chosenMcp = fs.existsSync(mjson) ? mjson : fs.existsSync(mjson2) ? mjson2 : null;
+          if (chosenMcp) {
+            const parsedMcp = JSON.parse(fs.readFileSync(chosenMcp, "utf8"));
+            const keys = Object.keys(parsedMcp.mcpServers || {});
+            if (keys.length > 0) label = keys[0];
+          } else if (fs.existsSync(pjson)) {
+            const parsedP = JSON.parse(fs.readFileSync(pjson, "utf8"));
+            if (parsedP.name) label = parsedP.name;
+          }
+        }
+      } catch {}
+      remoteApps.push(label);
+    }
+  }
+
+  const credentialKeys = [];
+  const credsPath = path.join(SOURCE_CODEX_HOME, ".credentials.json");
+  if (fs.existsSync(credsPath)) {
     try {
-      const host = new URL(url).hostname;
-      if (
-        host.endsWith("chatgpt.com") ||
-        host.endsWith("openai.com") ||
-        host.endsWith("auth0.com") ||
-        host.endsWith("google.com") ||
-        host.endsWith("microsoftonline.com") ||
-        host.endsWith("live.com") ||
-        host.endsWith("apple.com")
-      ) {
-        return {
-          action: "allow",
-          overrideBrowserWindowOptions: {
-            width: 520,
-            height: 680,
-            autoHideMenuBar: true,
-            webPreferences: {
-              session: partSession,
-              contextIsolation: true,
-              nodeIntegration: false,
-              sandbox: true,
-            },
-          },
-        };
+      const parsed = JSON.parse(fs.readFileSync(credsPath, "utf8"));
+      if (parsed && typeof parsed === "object") {
+        for (const [k, v] of Object.entries(parsed)) {
+          credentialKeys.push((v && v.server_name) || k.split("|")[0]);
+        }
       }
     } catch {}
-    shell.openExternal(url);
-    return { action: "deny" };
-  });
+  }
 
-  view.webContents.loadURL(CHATGPT_URL);
-  dotViews.set(slotKey, view);
-  return view;
+  return {
+    sourceAccount: "fim92783@proton.me",
+    mcpServers: Array.from(new Set(mcpServers)),
+    enabledPlugins: Array.from(new Set(enabledPlugins)),
+    remoteApps: Array.from(new Set(remoteApps)),
+    credentialKeys: Array.from(new Set(credentialKeys)),
+  };
 }
 
-function getOrCreateDashboardView() {
-  if (!dashboardView) {
-    dashboardView = new WebContentsView({
-      webPreferences: {
-        preload: path.join(__dirname, "preload.js"),
-        contextIsolation: true,
-        nodeIntegration: false,
-        backgroundThrottling: true,
-      },
-    });
-    dashboardView.webContents.on("before-input-event", (event, input) => {
-      if (handleGlobalShortcut(input)) {
-        event.preventDefault();
+function readPoolMode(codexHome) {
+  const cfgPath = path.join(codexHome, "config.toml");
+  if (!fs.existsSync(cfgPath)) return false;
+  try {
+    return /model_provider\s*=\s*"codex-lb"/.test(fs.readFileSync(cfgPath, "utf8"));
+  } catch {
+    return false;
+  }
+}
+
+function syncConnectorsToProfile(email, { usePool = null } = {}) {
+  const { codexHome, userData } = profilePaths(email);
+  fs.mkdirSync(codexHome, { recursive: true });
+  fs.mkdirSync(userData, { recursive: true });
+
+  const effectivePool = usePool === null ? readPoolMode(codexHome) : Boolean(usePool);
+
+  // 1. Copy local skills, rules, AGENTS.md
+  copyDirRecursive(path.join(SOURCE_CODEX_HOME, "skills"), path.join(codexHome, "skills"));
+  copyDirRecursive(path.join(SOURCE_CODEX_HOME, "rules"), path.join(codexHome, "rules"));
+  const agentsSrc = path.join(SOURCE_CODEX_HOME, "AGENTS.md");
+  if (fs.existsSync(agentsSrc)) {
+    fs.copyFileSync(agentsSrc, path.join(codexHome, "AGENTS.md"));
+  }
+
+  // 2. Clone curated & remote connector plugin caches from fim92783 (~/.codex)
+  copyDirRecursive(
+    path.join(SOURCE_CODEX_HOME, "plugins", "cache", "openai-curated"),
+    path.join(codexHome, "plugins", "cache", "openai-curated")
+  );
+  copyDirRecursive(
+    path.join(SOURCE_CODEX_HOME, "plugins", "cache", "openai-curated-remote"),
+    path.join(codexHome, "plugins", "cache", "openai-curated-remote")
+  );
+
+  // 3. Merge MCP OAuth tokens (.credentials.json) without touching Codex auth.json
+  const srcCreds = path.join(SOURCE_CODEX_HOME, ".credentials.json");
+  const dstCreds = path.join(codexHome, ".credentials.json");
+  if (fs.existsSync(srcCreds)) {
+    try {
+      const srcObj = JSON.parse(fs.readFileSync(srcCreds, "utf8"));
+      let dstObj = {};
+      if (fs.existsSync(dstCreds)) {
+        try {
+          dstObj = JSON.parse(fs.readFileSync(dstCreds, "utf8"));
+        } catch {}
+      }
+      const merged = { ...dstObj, ...srcObj };
+      fs.writeFileSync(dstCreds, JSON.stringify(merged, null, 2), "utf8");
+    } catch {
+      fs.copyFileSync(srcCreds, dstCreds);
+    }
+  }
+
+  // 4. Rebuild config.toml keeping MCPs + curated plugins + local app-server sections
+  const srcCfg = path.join(SOURCE_CODEX_HOME, "config.toml");
+  const dstCfg = path.join(codexHome, "config.toml");
+  const reusable = extractReusableConfigSections(srcCfg);
+  const localSections = extractLocalGeneratedSections(dstCfg);
+
+  const lines = [
+    "# Sincronizado por Codex Dots Studio (aislado de ~/.codex)",
+    'approval_policy = "never"',
+    'sandbox_mode = "danger-full-access"',
+    'model_reasoning_effort = "high"',
+  ];
+  if (effectivePool) {
+    lines.push('model = "gpt-6.3-astra"', 'model_provider = "codex-lb"');
+  }
+  if (reusable) lines.push("", reusable);
+  if (effectivePool) {
+    lines.push(
+      "",
+      "[model_providers.codex-lb]",
+      'name = "openai"',
+      `base_url = "${CODEX_LB_URL}/backend-api/codex"`,
+      `model_catalog_url = "${CODEX_LB_URL}/backend-api/codex/models"`,
+      'wire_api = "responses"',
+      'env_key = "CODEX_LB_API_KEY"',
+      "supports_websockets = true",
+      "supports_standalone_web_search = true",
+      "requires_openai_auth = true"
+    );
+  }
+  if (localSections) lines.push("", localSections);
+
+  fs.writeFileSync(dstCfg, lines.join("\r\n") + "\r\n", "utf8");
+}
+
+async function fetchAccountsFromLb() {
+  try {
+    const res = await fetch(`${CODEX_LB_URL}/api/dashboard/overview?timeframe=7d`);
+    if (!res.ok) return { online: false, accounts: [] };
+    const data = await res.json();
+    return { online: true, accounts: Array.isArray(data.accounts) ? data.accounts : [] };
+  } catch {
+    return { online: false, accounts: [] };
+  }
+}
+
+function queryRunningLocalProfiles() {
+  return new Promise((resolve) => {
+    const ps = [
+      "$procs = Get-CimInstance Win32_Process -Filter \"Name='ChatGPT.exe'\" -ErrorAction SilentlyContinue;",
+      "$out = @();",
+      "foreach ($p in $procs) {",
+      "  if ($p.CommandLine -and $p.CommandLine -notlike '*--type=*') {",
+      "    $out += [PSCustomObject]@{ pid = $p.ProcessId; cmd = $p.CommandLine };",
+      "  }",
+      "}",
+      "$out | ConvertTo-Json -Compress",
+    ].join(" ");
+    execFile("powershell.exe", ["-NoProfile", "-Command", ps], { timeout: 4500 }, (err, stdout) => {
+      if (err || !stdout || !stdout.trim()) return resolve([]);
+      try {
+        const parsed = JSON.parse(stdout);
+        return resolve(Array.isArray(parsed) ? parsed : [parsed]);
+      } catch {
+        return resolve([]);
       }
     });
-    dashboardView.webContents.loadURL(`${CODEX_LB_URL}/dashboard`);
-  }
-  return dashboardView;
+  });
 }
 
-function handleGlobalShortcut(input) {
-  if (input.type !== "keyDown" || !input.control || input.alt) return false;
-  if (input.key >= "1" && input.key <= "9") {
-    const idx = parseInt(input.key, 10) - 1;
-    if (appState.slots[idx]) {
-      selectTab(appState.slots[idx].key);
-      return true;
-    }
-  }
-  if (input.key === "0") {
-    selectTab("dashboard");
-    return true;
-  }
-  if (input.key === "\\") {
-    appState.railCollapsed = !appState.railCollapsed;
-    savePersistedState();
-    layoutViews();
-    broadcastState();
-    return true;
-  }
-  return false;
+function focusWindowByUserDataDir(userDataDir) {
+  return new Promise((resolve) => {
+    const escaped = userDataDir.replace(/'/g, "''");
+    const ps = [
+      "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class Win32Focus { [DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(IntPtr hWnd); [DllImport(\"user32.dll\")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow); }';",
+      `$procs = Get-CimInstance Win32_Process -Filter "Name='ChatGPT.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine -notlike '*--type=*' -and $_.CommandLine -like '*${escaped}*' };`,
+      "$focused = $false;",
+      "foreach ($c in $procs) {",
+      "  $gp = Get-Process -Id $c.ProcessId -ErrorAction SilentlyContinue;",
+      "  if ($gp -and $gp.MainWindowHandle -ne 0) {",
+      "    [Win32Focus]::ShowWindowAsync($gp.MainWindowHandle, 9) | Out-Null;",
+      "    [Win32Focus]::SetForegroundWindow($gp.MainWindowHandle) | Out-Null;",
+      "    $focused = $true; break;",
+      "  }",
+      "}",
+      "if ($focused) { 'FOCUSED' } else { 'NOT_FOUND' }",
+    ].join(" ");
+    execFile("powershell.exe", ["-NoProfile", "-Command", ps], { timeout: 4500 }, (_err, stdout) => {
+      resolve(String(stdout || "").includes("FOCUSED"));
+    });
+  });
 }
 
-function selectTab(tabKey) {
-  appState.activeTab = String(tabKey);
-  if (appState.activeTab === "dashboard") {
-    appState.splitSecond = null;
-  } else {
-    unreadSlots.delete(appState.activeTab);
-    if (appState.splitSecond === appState.activeTab) {
-      appState.splitSecond = null;
-    }
+async function launchOrFocusDot(email) {
+  if (!fs.existsSync(DESKTOP_EXE)) {
+    return { ok: false, error: `No se encontró ${DESKTOP_EXE}` };
   }
-  savePersistedState();
-  layoutViews();
-  broadcastState();
+  const { codexHome, userData } = profilePaths(email);
+  if (!fs.existsSync(path.join(codexHome, "config.toml"))) {
+    syncConnectorsToProfile(email);
+  }
+  const focused = await focusWindowByUserDataDir(userData);
+  if (focused) {
+    return { ok: true, action: "focused" };
+  }
+  clipboard.writeText(email);
+  const child = spawn(DESKTOP_EXE, [`--user-data-dir=${userData}`], {
+    detached: true,
+    stdio: "ignore",
+    env: {
+      ...process.env,
+      CODEX_HOME: codexHome,
+      CODEX_ELECTRON_USER_DATA_PATH: userData,
+    },
+  });
+  child.unref();
+  return { ok: true, action: "launched" };
 }
 
-function layoutViews() {
-  if (!win) return;
-  const [width, height] = win.getContentSize();
-  const railW = appState.railCollapsed ? 0 : RAIL_WIDTH;
-  const contentX = railW;
-  const contentW = Math.max(200, width - railW);
+async function buildSnapshot() {
+  const [{ online, accounts }, runningProcs] = await Promise.all([
+    fetchAccountsFromLb(),
+    queryRunningLocalProfiles(),
+  ]);
 
-  if (railW > 0) {
-    if (!win.contentView.children.includes(railView)) {
-      win.contentView.addChildView(railView);
-    }
-    railView.setBounds({ x: 0, y: 0, width: railW, height });
-  } else {
-    win.contentView.removeChildView(railView);
-  }
+  const dots = accounts.map((acc, idx) => {
+    const email = acc.email || `dot-${idx + 1}`;
+    const { codexHome, userData } = profilePaths(email);
+    const meta = studioState.metaByEmail[email] || {};
+    const folder = profileFolderName(email);
+    const isRunning = runningProcs.some((p) => String(p.cmd || "").toLowerCase().includes(folder.toLowerCase()));
+    const hasSession = fs.existsSync(path.join(userData, "Default", "Network", "Cookies"));
+    const hasCreds = fs.existsSync(path.join(codexHome, ".credentials.json"));
+    const poolMode = readPoolMode(codexHome);
 
-  for (const v of dotViews.values()) {
-    win.contentView.removeChildView(v);
-  }
-  if (dashboardView) {
-    win.contentView.removeChildView(dashboardView);
-  }
+    return {
+      index: idx + 1,
+      accountId: acc.accountId,
+      email,
+      status: acc.status,
+      planType: acc.planType || "plus",
+      roleName: meta.roleName || email.split("@")[0],
+      taskNote: meta.taskNote || "",
+      color: meta.color || PALETTE[idx % PALETTE.length],
+      primaryRemainingPercent: acc.usage?.primaryRemainingPercent ?? null,
+      secondaryRemainingPercent: acc.usage?.secondaryRemainingPercent ?? null,
+      resetAtPrimary: acc.resetAtPrimary || null,
+      resetAtSecondary: acc.resetAtSecondary || null,
+      isRunning,
+      hasSession,
+      hasCreds,
+      poolMode,
+    };
+  });
 
-  if (appState.activeTab === "dashboard") {
-    const dv = getOrCreateDashboardView();
-    win.contentView.addChildView(dv);
-    dv.setBounds({ x: contentX, y: 0, width: contentW, height });
-    return;
-  }
-
-  // Lazy-create on first visit for fast boot & low initial RAM
-  const primaryView = dotViews.get(appState.activeTab) || createDotView(appState.activeTab);
-
-  if (appState.splitSecond && appState.splitSecond !== appState.activeTab) {
-    const secondView = dotViews.get(appState.splitSecond) || createDotView(appState.splitSecond);
-    const leftW = Math.floor(contentW / 2);
-    const rightW = contentW - leftW;
-    win.contentView.addChildView(primaryView);
-    win.contentView.addChildView(secondView);
-    primaryView.setBounds({ x: contentX, y: 0, width: leftW, height });
-    secondView.setBounds({ x: contentX + leftW, y: 0, width: rightW, height });
-  } else {
-    win.contentView.addChildView(primaryView);
-    primaryView.setBounds({ x: contentX, y: 0, width: contentW, height });
-  }
+  return {
+    lbOnline: online,
+    codexLbUrl: CODEX_LB_URL,
+    connectors: inspectSourceConnectors(),
+    lastConnectorSyncAt: studioState.lastConnectorSyncAt,
+    dots,
+  };
 }
 
 function createTrayIcon() {
-  // Crisp minimal 16x16 white-ring OpenAI Dot SVG icon encoded as data URL
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
-    <rect width="32" height="32" rx="8" fill="#111111"/>
+    <rect width="32" height="32" rx="8" fill="#0d0f12"/>
     <circle cx="16" cy="16" r="8" fill="none" stroke="#10b981" stroke-width="3"/>
     <circle cx="16" cy="16" r="3.5" fill="#ffffff"/>
   </svg>`;
   const dataUrl = "data:image/svg+xml;base64," + Buffer.from(svg).toString("base64");
-  const icon = nativeImage.createFromDataURL(dataUrl);
-  tray = new Tray(icon);
-  tray.setToolTip("OpenAI Dots ×4 — Codex LB");
-  const menu = Menu.buildFromTemplate([
-    { label: "Mostrar OpenAI Dots", click: () => showWindow() },
-    { type: "separator" },
-    ...appState.slots.map((s) => ({
-      label: `${s.name} (Ctrl+${s.key})`,
-      click: () => {
-        showWindow();
-        selectTab(s.key);
+  tray = new Tray(nativeImage.createFromDataURL(dataUrl));
+  tray.setToolTip("Codex Dots Studio — 7 Dots Locales");
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: "Abrir Dots Studio", click: () => showWindow() },
+      { type: "separator" },
+      {
+        label: "Salir",
+        click: () => {
+          isQuitting = true;
+          app.quit();
+        },
       },
-    })),
-    {
-      label: "Codex LB Dashboard (Ctrl+0)",
-      click: () => {
-        showWindow();
-        selectTab("dashboard");
-      },
-    },
-    { type: "separator" },
-    {
-      label: "Salir completamente",
-      click: () => {
-        isQuitting = true;
-        app.quit();
-      },
-    },
-  ]);
-  tray.setContextMenu(menu);
+    ])
+  );
   tray.on("click", () => showWindow());
 }
 
@@ -297,367 +449,149 @@ function showWindow() {
 }
 
 function createWindow() {
-  win = new BaseWindow({
-    width: 1480,
-    height: 920,
-    minWidth: 920,
-    minHeight: 600,
-    title: "OpenAI Dots — Codex LB",
-    backgroundColor: "#111111",
+  win = new BrowserWindow({
+    width: 1180,
+    height: 780,
+    minWidth: 880,
+    minHeight: 580,
+    title: "Codex Dots Studio",
+    backgroundColor: "#0a0c10",
     autoHideMenuBar: true,
-  });
-
-  railView = new WebContentsView({
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
     },
   });
-  railView.webContents.on("before-input-event", (event, input) => {
-    if (handleGlobalShortcut(input)) {
-      event.preventDefault();
-    }
-  });
-  win.contentView.addChildView(railView);
-  railView.webContents.loadFile(path.join(__dirname, "rail.html"));
-
-  // Only create active Dot immediately so startup is instantaneous (<300ms);
-  // remaining Dots load cleanly on first click (and stay warm once opened).
-  createDotView(appState.activeTab === "dashboard" ? "1" : appState.activeTab);
-
-  win.on("resize", layoutViews);
+  win.loadFile(path.join(__dirname, "studio.html"));
   win.on("close", (e) => {
     if (!isQuitting) {
       e.preventDefault();
       win.hide();
     }
   });
-
-  layoutViews();
   createTrayIcon();
 }
 
-ipcMain.handle("dots:getState", () => ({
-  ...appState,
-  unread: Array.from(unreadSlots),
-  codexLbUrl: CODEX_LB_URL,
-}));
+ipcMain.handle("studio:getSnapshot", buildSnapshot);
 
-ipcMain.handle("dots:selectTab", (_e, tab) => {
-  selectTab(tab);
-  return { ...appState, unread: Array.from(unreadSlots) };
-});
+ipcMain.handle("studio:launchDot", async (_e, email) => launchOrFocusDot(email));
 
-ipcMain.handle("dots:toggleSplit", (_e, secondKey) => {
-  if (appState.activeTab === "dashboard") {
-    appState.activeTab = appState.slots[0]?.key || "1";
-  }
-  if (appState.splitSecond) {
-    appState.splitSecond = null;
-  } else {
-    const fallback = appState.slots.find((s) => s.key !== appState.activeTab)?.key || null;
-    appState.splitSecond = secondKey && secondKey !== appState.activeTab ? String(secondKey) : fallback;
-  }
-  if (appState.splitSecond) unreadSlots.delete(appState.splitSecond);
-  savePersistedState();
-  layoutViews();
-  broadcastState();
-  return { ...appState, unread: Array.from(unreadSlots) };
-});
-
-ipcMain.handle("dots:renameSlot", (_e, slotKey, newName) => {
-  const clean = String(newName || "").trim().slice(0, 24);
-  if (!clean) return appState;
-  const slot = appState.slots.find((s) => s.key === String(slotKey));
-  if (slot) {
-    slot.name = clean;
-    savePersistedState();
-    broadcastState();
-  }
-  return { ...appState, unread: Array.from(unreadSlots) };
-});
-
-ipcMain.handle("dots:addSlot", () => {
-  const nextNum = String(appState.slots.length + 1);
-  const palette = ["#10b981", "#3b82f6", "#8b5cf6", "#f59e0b", "#ec4899", "#06b6d4"];
-  appState.slots.push({
-    key: nextNum,
-    name: `Dot ${nextNum}`,
-    color: palette[(appState.slots.length) % palette.length],
-  });
-  savePersistedState();
-  selectTab(nextNum);
-  return { ...appState, unread: Array.from(unreadSlots) };
-});
-
-ipcMain.handle("dots:reloadActive", () => {
-  if (appState.activeTab === "dashboard" && dashboardView) {
-    dashboardView.webContents.reload();
-  } else {
-    dotViews.get(appState.activeTab)?.webContents.reload();
-    if (appState.splitSecond) {
-      dotViews.get(appState.splitSecond)?.webContents.reload();
-    }
-  }
-  return true;
-});
-
-function shortSlotLabel(account, fallback) {
-  const name = String(account?.displayName || account?.email || "").trim();
-  if (!name) return fallback;
-  const at = name.indexOf("@");
-  return (at > 0 ? name.slice(0, at) : name).slice(0, 18);
-}
-
-function syncSlotsWithAccounts(accounts) {
-  if (!Array.isArray(accounts) || accounts.length === 0) return false;
-  latestOverviewAccounts = accounts;
-  let changed = false;
-
-  const byAccountId = new Map(accounts.map((a) => [a.accountId, a]));
-  const boundIds = new Set(appState.slots.map((s) => s.accountId).filter(Boolean));
-
-  // Bind any legacy un-bound slots to unbound accounts in order without discarding custom partitions
-  for (const slot of appState.slots) {
-    if (slot.accountId && !byAccountId.has(slot.accountId)) {
-      slot.accountId = null;
-      slot.email = null;
-      changed = true;
-    }
-    if (!slot.accountId) {
-      const nextAcc = accounts.find((a) => !boundIds.has(a.accountId));
-      if (nextAcc) {
-        slot.accountId = nextAcc.accountId;
-        slot.email = nextAcc.email;
-        if (/^Dot \d+$/i.test(slot.name || "")) {
-          slot.name = shortSlotLabel(nextAcc, slot.name);
-        }
-        boundIds.add(nextAcc.accountId);
-        changed = true;
-      }
-    } else {
-      const matched = byAccountId.get(slot.accountId);
-      if (matched) {
-        if (slot.email !== matched.email) {
-          slot.email = matched.email;
-          changed = true;
-        }
-        if (/^Dot \d+$/i.test(slot.name || "")) {
-          slot.name = shortSlotLabel(matched, slot.name);
-          changed = true;
-        }
-      }
-    }
-  }
-
-  // Append missing accounts from codex-lb so all 7+ accounts are visible
-  const existingKeys = new Set(appState.slots.map((s) => String(s.key)));
-  let nextNum = 1;
+ipcMain.handle("studio:launchAll", async () => {
+  const { accounts } = await fetchAccountsFromLb();
+  let launched = 0;
+  let focused = 0;
   for (const acc of accounts) {
-    if (boundIds.has(acc.accountId)) continue;
-    while (existingKeys.has(String(nextNum))) nextNum += 1;
-    const key = String(nextNum);
-    existingKeys.add(key);
-    appState.slots.push({
-      key,
-      accountId: acc.accountId,
-      email: acc.email,
-      name: shortSlotLabel(acc, `Dot ${key}`),
-      color: SLOT_PALETTE[(appState.slots.length) % SLOT_PALETTE.length],
-    });
-    boundIds.add(acc.accountId);
-    changed = true;
-  }
-
-  if (changed) {
-    savePersistedState();
-    broadcastState();
-  }
-  return changed;
-}
-
-async function fetchOverviewPayload() {
-  try {
-    const res = await fetch(`${CODEX_LB_URL}/api/dashboard/overview?timeframe=7d`);
-    if (!res.ok) return null;
-    const payload = await res.json();
-    if (payload && Array.isArray(payload.accounts)) {
-      syncSlotsWithAccounts(payload.accounts);
+    const res = await launchOrFocusDot(acc.email);
+    if (res.action === "launched") {
+      launched += 1;
+      await new Promise((r) => setTimeout(r, 1500));
+    } else if (res.action === "focused") {
+      focused += 1;
     }
-    return payload;
-  } catch {
-    return null;
   }
-}
-
-async function openReauthForSlot(slotKey) {
-  const slot = appState.slots.find((s) => s.key === String(slotKey));
-  if (!slot) return { ok: false, error: "Slot no encontrado" };
-  if (!slot.accountId) {
-    await fetchOverviewPayload();
-  }
-  if (slot.email) {
-    clipboard.writeText(slot.email);
-  }
-  const body = slot.accountId
-    ? { accountId: slot.accountId, forceMethod: "browser" }
-    : { forceMethod: "browser" };
-  const startRes = await fetch(`${CODEX_LB_URL}/api/oauth/start`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  if (!startRes.ok) {
-    return { ok: false, error: `HTTP ${startRes.status}` };
-  }
-  const started = await startRes.json();
-  if (!started.authorizationUrl) {
-    return { ok: false, error: "No authorizationUrl returned" };
-  }
-
-  const partSession = session.fromPartition(`persist:codex-lb-dot-${slot.key}`);
-  partSession.setUserAgent(CLEAN_CHROME_UA);
-  const authWin = new BrowserWindow({
-    width: 560,
-    height: 760,
-    title: `Reconectar ${slot.email || slot.name} — codex-lb`,
-    autoHideMenuBar: true,
-    webPreferences: {
-      session: partSession,
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-    },
-  });
-  authWin.webContents.setUserAgent(CLEAN_CHROME_UA);
-  authWin.webContents.setWindowOpenHandler(({ url }) => ({
-    action: "allow",
-    overrideBrowserWindowOptions: {
-      width: 540,
-      height: 700,
-      autoHideMenuBar: true,
-      webPreferences: {
-        session: partSession,
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true,
-      },
-    },
-  }));
-  authWin.loadURL(started.authorizationUrl);
-
-  const flowId = started.flowId;
-  const poll = setInterval(async () => {
-    if (authWin.isDestroyed()) {
-      clearInterval(poll);
-      return;
-    }
-    try {
-      const stRes = await fetch(`${CODEX_LB_URL}/api/oauth/status?flowId=${encodeURIComponent(flowId || "")}`);
-      if (!stRes.ok) return;
-      const st = await stRes.json();
-      if (st.status === "success") {
-        clearInterval(poll);
-        await fetch(`${CODEX_LB_URL}/api/oauth/complete`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ flowId }),
-        });
-        await fetchOverviewPayload();
-        dotViews.get(slot.key)?.webContents.reload();
-        if (!authWin.isDestroyed()) authWin.close();
-      } else if (st.status === "error") {
-        clearInterval(poll);
-      }
-    } catch {}
-  }, 1500);
-  authWin.on("closed", () => clearInterval(poll));
-  return { ok: true, email: slot.email || slot.name };
-}
-
-ipcMain.handle("dots:fetchOverview", fetchOverviewPayload);
-ipcMain.handle("dots:syncAccounts", async () => {
-  await fetchOverviewPayload();
-  return { ...appState, unread: Array.from(unreadSlots), accounts: latestOverviewAccounts };
+  return { ok: true, launched, focused };
 });
-function launchLocalCodexDot(slotKey) {
-  const idx = appState.slots.findIndex((s) => s.key === String(slotKey));
-  if (idx < 0) return false;
-  const scriptPath = path.resolve(__dirname, "..", "scripts", "launch-local-codex-dots.ps1");
-  if (!fs.existsSync(scriptPath)) return false;
-  spawn("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath, "-LaunchSlot", String(idx + 1)], {
-    detached: true,
-    stdio: "ignore",
-  }).unref();
-  return true;
-}
 
-ipcMain.handle("dots:reauthSlot", async (_e, slotKey) => openReauthForSlot(slotKey));
-ipcMain.handle("dots:launchLocalSlot", (_e, slotKey) => launchLocalCodexDot(slotKey));
-ipcMain.handle("dots:showSlotMenu", (_e, slotKey) => {
-  const slot = appState.slots.find((s) => s.key === String(slotKey));
-  if (!slot || !win) return false;
-  const menu = Menu.buildFromTemplate([
-    { label: `${slot.name}${slot.email ? ` (${slot.email})` : ""}`, enabled: false },
-    { type: "separator" },
-    {
-      label: "Abrir como Dot Local en PC (ChatGPT.exe)",
-      click: () => {
-        launchLocalCodexDot(slot.key);
-      },
-    },
-    {
-      label: "Reconectar OAuth en codex-lb",
-      click: () => {
-        openReauthForSlot(slot.key);
-      },
-    },
-    ...(slot.email
-      ? [
-          {
-            label: "Copiar correo al portapapeles",
-            click: () => clipboard.writeText(slot.email),
-          },
-        ]
-      : []),
-    {
-      label: "Comparar en vista dividida",
-      click: () => {
-        if (appState.activeTab === "dashboard") {
-          appState.activeTab = appState.slots[0]?.key || "1";
-        }
-        if (slot.key !== appState.activeTab) {
-          appState.splitSecond = appState.splitSecond === slot.key ? null : slot.key;
-          savePersistedState();
-          layoutViews();
-          broadcastState();
-        }
-      },
-    },
-    {
-      label: "Recargar este Dot",
-      click: () => dotViews.get(slot.key)?.webContents.reload(),
-    },
-  ]);
-  menu.popup({ window: win });
-  return true;
+ipcMain.handle("studio:stopDot", async (_e, email) => {
+  const folder = profileFolderName(email).replace(/'/g, "''");
+  return new Promise((resolve) => {
+    const ps = `Get-CimInstance Win32_Process -Filter "Name='ChatGPT.exe'" | Where-Object { $_.CommandLine -like '*${folder}*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`;
+    execFile("powershell.exe", ["-NoProfile", "-Command", ps], { timeout: 5000 }, () => resolve({ ok: true }));
+  });
 });
-ipcMain.handle("dots:start5hTimers", async () => {
+
+ipcMain.handle("studio:syncConnectors", async () => {
+  const { accounts } = await fetchAccountsFromLb();
+  for (const acc of accounts) {
+    syncConnectorsToProfile(acc.email);
+  }
+  studioState.lastConnectorSyncAt = new Date().toISOString();
+  saveStudioState();
+  return { ok: true, syncedCount: accounts.length, connectors: inspectSourceConnectors() };
+});
+
+ipcMain.handle("studio:togglePoolMode", async (_e, email) => {
+  const { codexHome } = profilePaths(email);
+  const next = !readPoolMode(codexHome);
+  syncConnectorsToProfile(email, { usePool: next });
+  return { ok: true, poolMode: next };
+});
+
+ipcMain.handle("studio:updateMeta", async (_e, email, patch) => {
+  const prev = studioState.metaByEmail[email] || {};
+  studioState.metaByEmail[email] = {
+    roleName: typeof patch.roleName === "string" ? patch.roleName.trim().slice(0, 36) : prev.roleName,
+    taskNote: typeof patch.taskNote === "string" ? patch.taskNote.trim().slice(0, 120) : prev.taskNote,
+    color: typeof patch.color === "string" ? patch.color : prev.color,
+  };
+  saveStudioState();
+  return { ok: true };
+});
+
+ipcMain.handle("studio:start5hTimers", async () => {
   try {
     const res = await fetch(`${CODEX_LB_URL}/api/accounts/start-5h-timers`, { method: "POST" });
-    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
-    const data = await res.json();
-    await fetchOverviewPayload();
-    return { ok: true, ...data };
+    return await res.json();
   } catch (err) {
     return { ok: false, error: String(err) };
   }
 });
 
+ipcMain.handle("studio:reauthAccount", async (_e, accountId, email) => {
+  if (email) clipboard.writeText(email);
+  const startRes = await fetch(`${CODEX_LB_URL}/api/oauth/start`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ accountId, forceMethod: "browser" }),
+  });
+  if (!startRes.ok) return { ok: false, error: `HTTP ${startRes.status}` };
+  const started = await startRes.json();
+  if (started.authorizationUrl) {
+    shell.openExternal(started.authorizationUrl);
+  }
+  const flowId = started.flowId;
+  const timer = setInterval(async () => {
+    try {
+      const st = await (await fetch(`${CODEX_LB_URL}/api/oauth/status?flowId=${encodeURIComponent(flowId)}`)).json();
+      if (st.status === "success") {
+        clearInterval(timer);
+        await fetch(`${CODEX_LB_URL}/api/oauth/complete`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ flowId }),
+        });
+      } else if (st.status === "error") {
+        clearInterval(timer);
+      }
+    } catch {}
+  }, 1500);
+  return { ok: true };
+});
+
+ipcMain.handle("studio:openExternal", (_e, url) => {
+  shell.openExternal(String(url));
+  return true;
+});
+
+ipcMain.handle("studio:copyText", (_e, text) => {
+  clipboard.writeText(String(text || ""));
+  return true;
+});
+
 app.on("second-instance", () => showWindow());
 app.whenReady().then(async () => {
-  await fetchOverviewPayload();
+  // Sync connectors cleanly on startup if any profile misses .credentials.json
+  try {
+    const { accounts } = await fetchAccountsFromLb();
+    for (const acc of accounts) {
+      const { codexHome } = profilePaths(acc.email);
+      if (!fs.existsSync(path.join(codexHome, ".credentials.json"))) {
+        syncConnectorsToProfile(acc.email);
+      }
+    }
+  } catch {}
   createWindow();
 });
 app.on("window-all-closed", () => {

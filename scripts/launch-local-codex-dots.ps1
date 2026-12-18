@@ -100,7 +100,8 @@ function Extract-ReusableConfigBlocks {
             if (
                 $currentSection -eq "features" -or
                 $currentSection -eq "windows" -or
-                ($currentSection -like "mcp_servers.*" -and $currentSection -notlike "mcp_servers.node_repl*")
+                ($currentSection -like "mcp_servers.*" -and $currentSection -notlike "mcp_servers.node_repl*") -or
+                ($currentSection -like "plugins.*" -and $currentSection -like "*@openai-curated*")
             ) {
                 $keepSection = $true
                 $out.Add("")
@@ -136,6 +137,18 @@ function Sync-Profile {
     $agentsSrc = Join-Path $SourceCodexHome "AGENTS.md"
     if (Test-Path $agentsSrc) {
         Copy-Item -Path $agentsSrc -Destination (Join-Path $Account.CodexHome "AGENTS.md") -Force -ErrorAction SilentlyContinue
+    }
+    foreach ($plugSub in @("openai-curated", "openai-curated-remote")) {
+        $srcP = Join-Path $SourceCodexHome "plugins\cache\$plugSub"
+        $dstP = Join-Path $Account.CodexHome "plugins\cache\$plugSub"
+        if (Test-Path $srcP) {
+            New-Item -ItemType Directory -Force -Path $dstP | Out-Null
+            Copy-Item -Path (Join-Path $srcP "*") -Destination $dstP -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+    $srcCreds = Join-Path $SourceCodexHome ".credentials.json"
+    if (Test-Path $srcCreds) {
+        Copy-Item -Path $srcCreds -Destination (Join-Path $Account.CodexHome ".credentials.json") -Force -ErrorAction SilentlyContinue
     }
 
     $cfgPath = Join-Path $Account.CodexHome "config.toml"
@@ -179,7 +192,7 @@ function Sync-Profile {
             if ($t -match '^\[([^\]]+)\]$') {
                 $sec = $Matches[1].Trim()
                 $keepExisting = (
-                    $sec -like "plugins.*" -or
+                    ($sec -like "plugins.*" -and $sec -notlike "*@openai-curated*") -or
                     $sec -like "marketplaces.*" -or
                     $sec -like "mcp_servers.node_repl*" -or
                     $sec -like "desktop*" -or

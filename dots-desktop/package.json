@@ -1,7 +1,7 @@
 {
   "name": "codex-lb-dots-desktop",
   "version": "1.0.0",
-  "description": "3 cuentas reales de ChatGPT / Dots a la vez en una sola ventana con límites en vivo de codex-lb",
+  "description": "Codex Dots Studio — 7 Dots locales en PC sincronizados con codex-lb y conectores compartidos",
   "main": "main.js",
   "scripts": {
     "start": "electron ."

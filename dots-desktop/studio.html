@@ -1,0 +1,638 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Codex Dots Studio</title>
+  <style>
+    :root {
+      --bg: #090b0f;
+      --surface: #11151d;
+      --surface-2: #171c27;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --text: #f3f5f8;
+      --muted: #8b95a7;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --blue: #3b82f6;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --sans: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      -webkit-font-smoothing: antialiased;
+    }
+    .app {
+      min-height: 100%;
+      display: flex;
+      flex-direction: column;
+      padding: 20px 24px;
+      gap: 18px;
+      max-width: 1360px;
+      margin: 0 auto;
+    }
+
+    /* Header */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 14px 18px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .orb {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: radial-gradient(circle at 30% 30%, #34d399, #059669 65%, #064e3b);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 15px;
+      color: #fff;
+      box-shadow: 0 0 20px rgba(16, 185, 129, 0.25);
+    }
+    .brand h1 {
+      font-size: 16px;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+    }
+    .brand-sub {
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 2px;
+    }
+    .dot-ind {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      display: inline-block;
+      background: var(--green);
+    }
+    .dot-ind.off { background: var(--red); }
+
+    .actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    button {
+      font-family: inherit;
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      border-radius: 10px;
+      padding: 8px 13px;
+      font-size: 12.5px;
+      font-weight: 550;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 0.14s, border-color 0.14s, transform 0.08s;
+    }
+    button:hover { background: #1e2533; border-color: var(--border-strong); }
+    button:active { transform: scale(0.98); }
+    button.primary {
+      background: #10b981;
+      border-color: #10b981;
+      color: #041b12;
+      font-weight: 650;
+    }
+    button.primary:hover { background: #34d399; border-color: #34d399; }
+    button.ghost { background: transparent; color: var(--muted); }
+    button.ghost:hover { color: var(--text); background: rgba(255, 255, 255, 0.05); }
+    button.danger { color: #fca5a5; border-color: rgba(239, 68, 68, 0.35); }
+    button.danger:hover { background: rgba(239, 68, 68, 0.12); }
+
+    /* Connectors banner */
+    .connectors-bar {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    .conn-left {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+      flex: 1;
+    }
+    .conn-title {
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .conn-title strong { color: var(--text); font-weight: 600; }
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .chip {
+      font-size: 11px;
+      font-family: var(--mono);
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      color: #cbd5e1;
+    }
+    .chip.cred {
+      color: #6ee7b7;
+      border-color: rgba(16, 185, 129, 0.3);
+      background: rgba(16, 185, 129, 0.08);
+    }
+
+    /* Dots Grid */
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+      gap: 14px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      transition: border-color 0.16s, box-shadow 0.16s;
+      position: relative;
+    }
+    .card.running {
+      border-color: rgba(16, 185, 129, 0.38);
+      box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.12), 0 10px 28px rgba(0, 0, 0, 0.3);
+    }
+    .card-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .card-id {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      flex: 1;
+    }
+    .avatar {
+      width: 38px;
+      height: 38px;
+      border-radius: 11px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 750;
+      font-size: 13px;
+      color: #fff;
+      flex-shrink: 0;
+    }
+    .role-title {
+      font-size: 14.5px;
+      font-weight: 650;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      cursor: pointer;
+    }
+    .role-title:hover { text-decoration: underline dotted rgba(255, 255, 255, 0.35); }
+    .email-sub {
+      font-size: 11.5px;
+      font-family: var(--mono);
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-top: 1px;
+    }
+
+    .badges {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .badge {
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      background: rgba(255, 255, 255, 0.03);
+    }
+    .badge.live {
+      color: #6ee7b7;
+      border-color: rgba(16, 185, 129, 0.4);
+      background: rgba(16, 185, 129, 0.12);
+    }
+    .badge.reauth {
+      color: #fca5a5;
+      border-color: rgba(239, 68, 68, 0.45);
+      background: rgba(239, 68, 68, 0.12);
+    }
+
+    .note-input {
+      width: 100%;
+      background: rgba(255, 255, 255, 0.025);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      border-radius: 8px;
+      padding: 6px 9px;
+      color: var(--text);
+      font-size: 12px;
+      outline: none;
+    }
+    .note-input::placeholder { color: #5f687a; }
+    .note-input:focus { border-color: rgba(59, 130, 246, 0.5); background: rgba(255, 255, 255, 0.04); }
+
+    .bars {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .bar-box {
+      background: rgba(255, 255, 255, 0.025);
+      border: 1px solid rgba(255, 255, 255, 0.05);
+      border-radius: 10px;
+      padding: 8px 10px;
+    }
+    .bar-head {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 5px;
+    }
+    .bar-head strong { color: var(--text); font-family: var(--mono); }
+    .track {
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+    }
+    .fill { height: 100%; border-radius: 999px; transition: width 0.3s; }
+    .reset-txt {
+      font-size: 10px;
+      color: #6b7485;
+      margin-top: 4px;
+      font-family: var(--mono);
+    }
+
+    .card-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 2px;
+    }
+    .card-foot-left {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .mode-pill {
+      font-size: 11px;
+      padding: 5px 9px;
+      border-radius: 8px;
+      color: #93c5fd;
+      background: rgba(59, 130, 246, 0.1);
+      border: 1px solid rgba(59, 130, 246, 0.28);
+    }
+    .mode-pill.pool {
+      color: #d8b4fe;
+      background: rgba(168, 85, 247, 0.12);
+      border-color: rgba(168, 85, 247, 0.32);
+    }
+
+    .toast {
+      position: fixed;
+      bottom: 18px;
+      right: 22px;
+      background: #18202c;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: var(--text);
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-size: 12.5px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+      opacity: 0;
+      transform: translateY(8px);
+      pointer-events: none;
+      transition: opacity 0.16s, transform 0.16s;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="orb">D7</div>
+        <div>
+          <h1>Codex Dots Studio</h1>
+          <div class="brand-sub">
+            <span class="dot-ind" id="lb-dot"></span>
+            <span id="lb-summary">Conectando con codex-lb...</span>
+          </div>
+        </div>
+      </div>
+      <div class="actions">
+        <button id="btn-sync" title="Clona MCPs, plugins y credenciales locales desde fim92783 hacia los 7 Dots">↻ Clonar conectores de fim92783</button>
+        <button id="btn-timers" title="Enviar ping minimo para iniciar ventana de 5h en cuentas activas">⚡ Iniciar 5h</button>
+        <button id="btn-launch-all" class="primary">▶ Abrir los 7 Dots en PC</button>
+        <button id="btn-open-lb" class="ghost" title="Abrir panel web de codex-lb">codex-lb ↗</button>
+      </div>
+    </header>
+
+    <section class="connectors-bar">
+      <div class="conn-left">
+        <div class="conn-title">
+          <strong>Conectores compartidos desde fim92783@proton.me:</strong>
+          <span id="sync-time">Listos para sincronizar a los 7 Dots locales</span>
+        </div>
+        <div class="chips" id="connector-chips"></div>
+      </div>
+    </section>
+
+    <main class="grid" id="grid"></main>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    let snapshot = null;
+    let editingEmail = null;
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.remove("show"), 2600);
+    }
+
+    function fmtReset(iso) {
+      if (!iso) return "sin ventana";
+      const diff = new Date(iso).getTime() - Date.now();
+      if (!Number.isFinite(diff) || diff <= 0) return "listo";
+      const m = Math.floor(diff / 60000);
+      const d = Math.floor(m / 1440);
+      const h = Math.floor((m % 1440) / 60);
+      const rm = m % 60;
+      if (d > 0) return `en ${d}d ${h}h`;
+      if (h > 0) return `en ${h}h ${rm}m`;
+      return `en ${rm}m`;
+    }
+
+    function barColor(pct) {
+      if (pct === null || pct === undefined) return "#475569";
+      if (pct >= 50) return "#10b981";
+      if (pct >= 20) return "#f59e0b";
+      return "#ef4444";
+    }
+
+    function initials(name) {
+      const clean = String(name || "D").trim();
+      const parts = clean.split(/[\s._-]+/).filter(Boolean);
+      if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+      return clean.slice(0, 2).toUpperCase();
+    }
+
+    function render() {
+      if (!snapshot) return;
+      const activeCount = snapshot.dots.filter((d) => d.status === "active").length;
+      const runningCount = snapshot.dots.filter((d) => d.isRunning).length;
+
+      document.getElementById("lb-dot").className = "dot-ind" + (snapshot.lbOnline ? "" : " off");
+      document.getElementById("lb-summary").textContent = snapshot.lbOnline
+        ? `${activeCount}/${snapshot.dots.length} cuentas activas · ${runningCount} Dots corriendo en PC`
+        : "codex-lb sin conexión (127.0.0.1:2455)";
+
+      const chips = document.getElementById("connector-chips");
+      chips.innerHTML = "";
+      const c = snapshot.connectors || {};
+      (c.mcpServers || []).forEach((m) => {
+        const s = document.createElement("span");
+        s.className = "chip";
+        s.textContent = `mcp:${m}`;
+        chips.appendChild(s);
+      });
+      (c.credentialKeys || []).forEach((k) => {
+        const s = document.createElement("span");
+        s.className = "chip cred";
+        s.textContent = `oauth:${k}`;
+        chips.appendChild(s);
+      });
+      (c.remoteApps || []).slice(0, 14).forEach((r) => {
+        const s = document.createElement("span");
+        s.className = "chip";
+        s.textContent = r;
+        chips.appendChild(s);
+      });
+      if ((c.remoteApps || []).length > 14) {
+        const more = document.createElement("span");
+        more.className = "chip";
+        more.textContent = `+${c.remoteApps.length - 14} plugins`;
+        chips.appendChild(more);
+      }
+
+      if (snapshot.lastConnectorSyncAt) {
+        const dt = new Date(snapshot.lastConnectorSyncAt);
+        document.getElementById("sync-time").textContent = `Sincronizado a las ${dt.toLocaleTimeString()}`;
+      }
+
+      const grid = document.getElementById("grid");
+      grid.innerHTML = "";
+
+      for (const dot of snapshot.dots) {
+        const card = document.createElement("article");
+        card.className = "card" + (dot.isRunning ? " running" : "");
+
+        const p5 = dot.primaryRemainingPercent;
+        const p7 = dot.secondaryRemainingPercent;
+        const needsReauth = dot.status !== "active";
+
+        card.innerHTML = `
+          <div class="card-top">
+            <div class="card-id">
+              <div class="avatar" style="background:${dot.color}">${initials(dot.roleName)}</div>
+              <div style="min-width:0;flex:1;">
+                <div class="role-title" title="Clic para cambiar nombre / rol de este Dot"></div>
+                <div class="email-sub">${dot.email}</div>
+              </div>
+            </div>
+            <div class="badges">
+              <span class="badge ${dot.isRunning ? "live" : ""}">${dot.isRunning ? "● En PC" : "○ Detenido"}</span>
+              ${needsReauth ? '<span class="badge reauth">Re-auth</span>' : ""}
+            </div>
+          </div>
+
+          <input class="note-input" placeholder="¿Para qué usas este Dot? (ej. Videos, Ads, Código, Research)..." />
+
+          <div class="bars">
+            <div class="bar-box">
+              <div class="bar-head"><span>Ventana 5h</span><strong>${p5 !== null ? Math.round(p5) + "%" : "—"}</strong></div>
+              <div class="track"><div class="fill" style="width:${p5 ?? 0}%;background:${barColor(p5)}"></div></div>
+              <div class="reset-txt">reset ${fmtReset(dot.resetAtPrimary)}</div>
+            </div>
+            <div class="bar-box">
+              <div class="bar-head"><span>Semanal 7d</span><strong>${p7 !== null ? Math.round(p7) + "%" : "—"}</strong></div>
+              <div class="track"><div class="fill" style="width:${p7 ?? 0}%;background:${barColor(p7)}"></div></div>
+              <div class="reset-txt">reset ${fmtReset(dot.resetAtSecondary)}</div>
+            </div>
+          </div>
+
+          <div class="card-foot">
+            <div class="card-foot-left">
+              <button class="mode-pill ${dot.poolMode ? "pool" : ""}" title="Alternar entre cuenta propia o Pool 7x de codex-lb">
+                ${dot.poolMode ? "Pool 7x" : "Dot Nativo"}
+              </button>
+              <span style="font-size:11px;color:${dot.hasCreds ? "#6ee7b7" : "#94a3b8"}">
+                ${dot.hasCreds ? "✓ MCPs listos" : "Sin sync"}
+              </span>
+            </div>
+            <div style="display:flex;gap:6px;">
+              ${needsReauth ? '<button class="danger btn-reauth">Reconectar</button>' : ""}
+              ${dot.isRunning ? '<button class="ghost btn-stop" title="Cerrar esta instancia">Cerrar</button>' : ""}
+              <button class="${dot.isRunning ? "" : "primary"} btn-launch">
+                ${dot.isRunning ? "Enfocar" : "Abrir Dot"}
+              </button>
+            </div>
+          </div>
+        `;
+
+        const titleEl = card.querySelector(".role-title");
+        titleEl.textContent = dot.roleName;
+        titleEl.onclick = () => {
+          const input = document.createElement("input");
+          input.className = "note-input";
+          input.value = dot.roleName;
+          input.style.padding = "2px 6px";
+          input.style.fontWeight = "650";
+          titleEl.replaceWith(input);
+          input.focus();
+          input.select();
+          const save = async () => {
+            await window.dotsStudio.updateMeta(dot.email, { roleName: input.value || dot.email.split("@")[0] });
+            await refresh();
+          };
+          input.onblur = save;
+          input.onkeydown = (e) => {
+            if (e.key === "Enter") input.blur();
+            if (e.key === "Escape") refresh();
+          };
+        };
+
+        const noteEl = card.querySelector(".note-input");
+        noteEl.value = dot.taskNote || "";
+        noteEl.onfocus = () => { editingEmail = dot.email; };
+        noteEl.onblur = async () => {
+          editingEmail = null;
+          await window.dotsStudio.updateMeta(dot.email, { taskNote: noteEl.value });
+        };
+
+        card.querySelector(".mode-pill").onclick = async () => {
+          const res = await window.dotsStudio.togglePoolMode(dot.email);
+          showToast(`${dot.roleName}: modo ${res.poolMode ? "Pool 7x" : "Dot Nativo"}`);
+          await refresh();
+        };
+
+        card.querySelector(".btn-launch").onclick = async () => {
+          const res = await window.dotsStudio.launchDot(dot.email);
+          showToast(res.action === "focused" ? `Enfocando ${dot.roleName}` : `Abriendo ${dot.roleName} en tu PC...`);
+          setTimeout(refresh, 1400);
+        };
+
+        const stopBtn = card.querySelector(".btn-stop");
+        if (stopBtn) {
+          stopBtn.onclick = async () => {
+            await window.dotsStudio.stopDot(dot.email);
+            showToast(`Cerrado ${dot.roleName}`);
+            setTimeout(refresh, 700);
+          };
+        }
+
+        const reauthBtn = card.querySelector(".btn-reauth");
+        if (reauthBtn) {
+          reauthBtn.onclick = async () => {
+            await window.dotsStudio.reauthAccount(dot.accountId, dot.email);
+            showToast(`Correo copiado (${dot.email}) · Completa el login en el navegador`);
+          };
+        }
+
+        grid.appendChild(card);
+      }
+    }
+
+    async function refresh(force = false) {
+      if (editingEmail && !force) return;
+      snapshot = await window.dotsStudio.getSnapshot();
+      render();
+    }
+
+    document.getElementById("btn-sync").onclick = async () => {
+      const btn = document.getElementById("btn-sync");
+      btn.textContent = "Sincronizando...";
+      const res = await window.dotsStudio.syncConnectors();
+      btn.textContent = "↻ Clonar conectores de fim92783";
+      showToast(`Conectores de fim92783 clonados en ${res.syncedCount} Dots (reinicia un Dot abierto para aplicar cambios).`);
+      await refresh(true);
+    };
+
+    document.getElementById("btn-timers").onclick = async () => {
+      const btn = document.getElementById("btn-timers");
+      btn.textContent = "Iniciando...";
+      const res = await window.dotsStudio.start5hTimers();
+      btn.textContent = "⚡ Iniciar 5h";
+      showToast(res.started !== undefined ? `Contadores 5h iniciados: ${res.started}/${res.totalAccounts}` : "Error iniciando contadores");
+      await refresh(true);
+    };
+
+    document.getElementById("btn-launch-all").onclick = async () => {
+      showToast("Abriendo los 7 Dots locales en tu PC...");
+      const res = await window.dotsStudio.launchAll();
+      showToast(`Abiertos: ${res.launched} · Ya activos: ${res.focused}`);
+      await refresh(true);
+    };
+
+    document.getElementById("btn-open-lb").onclick = () => {
+      if (snapshot?.codexLbUrl) window.dotsStudio.openExternal(snapshot.codexLbUrl);
+    };
+
+    refresh(true);
+    setInterval(() => refresh(false), 7000);
+  </script>
+</body>
+</html>

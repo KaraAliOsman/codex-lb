@@ -1,17 +1,15 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
-contextBridge.exposeInMainWorld("dotsShell", {
-  getState: () => ipcRenderer.invoke("dots:getState"),
-  selectTab: (tab) => ipcRenderer.invoke("dots:selectTab", tab),
-  toggleSplit: (secondKey) => ipcRenderer.invoke("dots:toggleSplit", secondKey),
-  renameSlot: (slotKey, name) => ipcRenderer.invoke("dots:renameSlot", slotKey, name),
-  addSlot: () => ipcRenderer.invoke("dots:addSlot"),
-  reloadActive: () => ipcRenderer.invoke("dots:reloadActive"),
-  fetchOverview: () => ipcRenderer.invoke("dots:fetchOverview"),
-  syncAccounts: () => ipcRenderer.invoke("dots:syncAccounts"),
-  reauthSlot: (slotKey) => ipcRenderer.invoke("dots:reauthSlot", slotKey),
-  launchLocalSlot: (slotKey) => ipcRenderer.invoke("dots:launchLocalSlot", slotKey),
-  showSlotMenu: (slotKey) => ipcRenderer.invoke("dots:showSlotMenu", slotKey),
-  start5hTimers: () => ipcRenderer.invoke("dots:start5hTimers"),
-  onStateChanged: (cb) => ipcRenderer.on("dots:stateChanged", (_e, st) => cb(st)),
+contextBridge.exposeInMainWorld("dotsStudio", {
+  getSnapshot: () => ipcRenderer.invoke("studio:getSnapshot"),
+  launchDot: (email) => ipcRenderer.invoke("studio:launchDot", email),
+  launchAll: () => ipcRenderer.invoke("studio:launchAll"),
+  stopDot: (email) => ipcRenderer.invoke("studio:stopDot", email),
+  syncConnectors: () => ipcRenderer.invoke("studio:syncConnectors"),
+  togglePoolMode: (email) => ipcRenderer.invoke("studio:togglePoolMode", email),
+  updateMeta: (email, patch) => ipcRenderer.invoke("studio:updateMeta", email, patch),
+  start5hTimers: () => ipcRenderer.invoke("studio:start5hTimers"),
+  reauthAccount: (accountId, email) => ipcRenderer.invoke("studio:reauthAccount", accountId, email),
+  openExternal: (url) => ipcRenderer.invoke("studio:openExternal", url),
+  copyText: (text) => ipcRenderer.invoke("studio:copyText", text),
 });
