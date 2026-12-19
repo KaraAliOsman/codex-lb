@@ -263,6 +263,11 @@
       border-color: rgba(239, 68, 68, 0.45);
       background: rgba(239, 68, 68, 0.12);
     }
+    .badge.warn {
+      color: #fcd34d;
+      border-color: rgba(245, 158, 11, 0.45);
+      background: rgba(245, 158, 11, 0.12);
+    }
 
     .note-input {
       width: 100%;
@@ -369,6 +374,7 @@
         </div>
       </div>
       <div class="actions">
+        <button id="btn-start-lb" class="danger" style="display:none;" title="Iniciar Docker Desktop y levantar codex-lb">⚡ Iniciar codex-lb</button>
         <button id="btn-sync" title="Clona MCPs, plugins y credenciales locales desde fim92783 hacia los 7 Dots">↻ Clonar conectores de fim92783</button>
         <button id="btn-timers" title="Enviar ping minimo para iniciar ventana de 5h en cuentas activas">⚡ Iniciar 5h</button>
         <button id="btn-launch-all" class="primary">▶ Abrir los 7 Dots en PC</button>
@@ -432,13 +438,15 @@
 
     function render() {
       if (!snapshot) return;
-      const activeCount = snapshot.dots.filter((d) => d.status === "active").length;
+      const activeCount = snapshot.dots.filter((d) => d.status === "active" || d.status === "rate_limited").length;
+      const loggedInCount = snapshot.dots.filter((d) => d.loggedIn).length;
       const runningCount = snapshot.dots.filter((d) => d.isRunning).length;
 
       document.getElementById("lb-dot").className = "dot-ind" + (snapshot.lbOnline ? "" : " off");
       document.getElementById("lb-summary").textContent = snapshot.lbOnline
-        ? `${activeCount}/${snapshot.dots.length} cuentas activas · ${runningCount} Dots corriendo en PC`
-        : "codex-lb sin conexión (127.0.0.1:2455)";
+        ? `${activeCount}/${snapshot.dots.length} cuentas OK · ${loggedInCount}/${snapshot.dots.length} con sesión · ${runningCount} Dots en PC`
+        : "Docker / codex-lb apagado (127.0.0.1:2455) · pulsa 'Iniciar codex-lb'";
+      document.getElementById("btn-start-lb").style.display = snapshot.lbOnline ? "none" : "inline-flex";
 
       const chips = document.getElementById("connector-chips");
       chips.innerHTML = "";
@@ -482,7 +490,14 @@
 
         const p5 = dot.primaryRemainingPercent;
         const p7 = dot.secondaryRemainingPercent;
-        const needsReauth = dot.status !== "active";
+        const isRateLimited = dot.status === "rate_limited";
+        const isOffline = dot.status === "offline" || !snapshot.lbOnline;
+        const needsReauth = !isOffline && dot.status !== "active" && !isRateLimited;
+        const sessionBadge = dot.emailMismatch
+          ? `<span class="badge reauth" title="Sesión iniciada como ${dot.loggedInEmail}">Cuenta distinta</span>`
+          : !dot.loggedIn
+            ? `<span class="badge warn" title="Abre este Dot e inicia sesión una vez con ${dot.email}">Sin sesión</span>`
+            : `<span class="badge live" title="Sesión iniciada${dot.loggedInEmail ? " como " + dot.loggedInEmail : ""}">✓ Sesión</span>`;
 
         card.innerHTML = `
           <div class="card-top">
@@ -495,6 +510,8 @@
             </div>
             <div class="badges">
               <span class="badge ${dot.isRunning ? "live" : ""}">${dot.isRunning ? "● En PC" : "○ Detenido"}</span>
+              ${sessionBadge}
+              ${isRateLimited ? '<span class="badge warn">Límite 5h</span>' : ""}
               ${needsReauth ? '<span class="badge reauth">Re-auth</span>' : ""}
             </div>
           </div>
@@ -601,6 +618,21 @@
       snapshot = await window.dotsStudio.getSnapshot();
       render();
     }
+
+    document.getElementById("btn-start-lb").onclick = async () => {
+      const btn = document.getElementById("btn-start-lb");
+      btn.textContent = "Iniciando Docker...";
+      const res = await window.dotsStudio.startCodexLb();
+      if (res.ok) {
+        showToast(res.alreadyRunning ? "codex-lb ya está activo." : "Iniciando Docker Desktop y codex-lb (espera ~25s)...");
+        setTimeout(() => refresh(true), 6000);
+        setTimeout(() => refresh(true), 16000);
+        setTimeout(() => refresh(true), 28000);
+      } else {
+        showToast(`No se pudo iniciar: ${res.error || "error"}`);
+      }
+      btn.textContent = "⚡ Iniciar codex-lb";
+    };
 
     document.getElementById("btn-sync").onclick = async () => {
       const btn = document.getElementById("btn-sync");

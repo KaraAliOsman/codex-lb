@@ -242,8 +242,18 @@ if ($CheckOnly) {
     $all = Get-AccountsList
     foreach ($acc in $all) {
         Sync-Profile -Account $acc -UsePool $acc.PoolMode
-        $hasCookie = Test-Path (Join-Path $acc.UserData "Default\Network\Cookies")
-        Write-Output ("[{0}] {1} | status={2} | dir={3} | loggedIn={4}" -f $acc.Index, $acc.Email, $acc.Status, $acc.BaseDir, $hasCookie)
+        $hasAuth = Test-Path (Join-Path $acc.CodexHome "auth.json")
+        $ownerSignedIn = $false
+        $gsPath = Join-Path $acc.CodexHome ".codex-global-state.json"
+        if (Test-Path $gsPath) {
+            try {
+                $gs = Get-Content -Path $gsPath -Raw -Encoding UTF8 | ConvertFrom-Json
+                $owner = $gs.'electron-renderer-content-owner'
+                if ($owner -and $owner -ne 'signed-out') { $ownerSignedIn = $true }
+            } catch {}
+        }
+        $isLoggedIn = $hasAuth -or $ownerSignedIn
+        Write-Output ("[{0}] {1} | status={2} | dir={3} | loggedIn={4}" -f $acc.Index, $acc.Email, $acc.Status, $acc.BaseDir, $isLoggedIn)
     }
     exit 0
 }

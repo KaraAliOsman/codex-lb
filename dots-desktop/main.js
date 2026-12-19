@@ -36,12 +36,46 @@ function loadStudioState() {
       if (parsed && typeof parsed === "object") {
         return {
           metaByEmail: parsed.metaByEmail || {},
+          cachedAccounts: Array.isArray(parsed.cachedAccounts) ? parsed.cachedAccounts : [],
           lastConnectorSyncAt: parsed.lastConnectorSyncAt || null,
         };
       }
     }
   } catch {}
-  return { metaByEmail: {}, lastConnectorSyncAt: null };
+  return { metaByEmail: {}, cachedAccounts: [], lastConnectorSyncAt: null };
+}
+
+let cachedCodexLbApiKey = process.env.CODEX_LB_API_KEY || null;
+
+function resolveCodexLbApiKey() {
+  if (cachedCodexLbApiKey) return Promise.resolve(cachedCodexLbApiKey);
+  return new Promise((resolve) => {
+    execFile(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-Command",
+        "$v = [Environment]::GetEnvironmentVariable('CODEX_LB_API_KEY','User'); if (-not $v) { $v = [Environment]::GetEnvironmentVariable('CODEX_LB_API_KEY','Machine') }; $v",
+      ],
+      { timeout: 3000 },
+      (_err, stdout) => {
+        const val = String(stdout || "").trim();
+        if (val) cachedCodexLbApiKey = val;
+        resolve(cachedCodexLbApiKey || "");
+      }
+    );
+  });
+}
+
+function readSourceModel() {
+  try {
+    const srcCfg = path.join(SOURCE_CODEX_HOME, "config.toml");
+    if (fs.existsSync(srcCfg)) {
+      const m = fs.readFileSync(srcCfg, "utf8").match(/^\s*model\s*=\s*"([^"]+)"/m);
+      if (m && m[1]) return m[1];
+    }
+  } catch {}
+  return "gpt-6.3-astra";
 }
 
 let studioState = loadStudioState();
@@ -265,7 +299,7 @@ function syncConnectorsToProfile(email, { usePool = null } = {}) {
     'model_reasoning_effort = "high"',
   ];
   if (effectivePool) {
-    lines.push('model = "gpt-6.3-astra"', 'model_provider = "codex-lb"');
+    lines.push(`model = "${readSourceModel()}"`, 'model_provider = "codex-lb"');
   }
   if (reusable) lines.push("", reusable);
   if (effectivePool) {
@@ -290,12 +324,41 @@ function syncConnectorsToProfile(email, { usePool = null } = {}) {
 async function fetchAccountsFromLb() {
   try {
     const res = await fetch(`${CODEX_LB_URL}/api/dashboard/overview?timeframe=7d`);
-    if (!res.ok) return { online: false, accounts: [] };
+    if (!res.ok) return { online: false, accounts: fallbackAccounts() };
     const data = await res.json();
-    return { online: true, accounts: Array.isArray(data.accounts) ? data.accounts : [] };
+    const accounts = Array.isArray(data.accounts) ? data.accounts : [];
+    if (accounts.length > 0) {
+      studioState.cachedAccounts = accounts.map((a) => ({
+        accountId: a.accountId,
+        email: a.email,
+        status: a.status,
+        planType: a.planType || "plus",
+      }));
+      saveStudioState();
+    }
+    return { online: true, accounts };
   } catch {
-    return { online: false, accounts: [] };
+    return { online: false, accounts: fallbackAccounts() };
   }
+}
+
+function fallbackAccounts() {
+  if (Array.isArray(studioState.cachedAccounts) && studioState.cachedAccounts.length > 0) {
+    return studioState.cachedAccounts;
+  }
+  const found = [];
+  try {
+    if (fs.existsSync(PROFILES_ROOT)) {
+      for (const entry of fs.readdirSync(PROFILES_ROOT, { withFileTypes: true })) {
+        if (!entry.isDirectory() || !entry.name.startsWith("dot-")) continue;
+        const codexHome = path.join(PROFILES_ROOT, entry.name, "codex-home");
+        const authInfo = inspectProfileAuth(codexHome);
+        const email = authInfo.loggedInEmail || `${entry.name.slice(4)}@local`;
+        found.push({ accountId: entry.name, email, status: "offline", planType: "plus" });
+      }
+    }
+  } catch {}
+  return found;
 }
 
 function queryRunningLocalProfiles() {
@@ -322,24 +385,63 @@ function queryRunningLocalProfiles() {
   });
 }
 
+function decodeJwtEmail(token) {
+  try {
+    const parts = String(token || "").split(".");
+    if (parts.length < 2) return null;
+    const b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+    const payload = JSON.parse(Buffer.from(padded, "base64").toString("utf8"));
+    return payload.email || (payload["https://api.openai.com/profile"] && payload["https://api.openai.com/profile"].email) || null;
+  } catch {
+    return null;
+  }
+}
+
+function inspectProfileAuth(codexHome) {
+  let loggedInEmail = null;
+  let hasAuthFile = false;
+  const authPath = path.join(codexHome, "auth.json");
+  if (fs.existsSync(authPath)) {
+    hasAuthFile = true;
+    try {
+      const data = JSON.parse(fs.readFileSync(authPath, "utf8"));
+      const tokens = (data && data.tokens) || {};
+      loggedInEmail = decodeJwtEmail(tokens.id_token) || decodeJwtEmail(tokens.access_token);
+    } catch {}
+  }
+
+  let ownerSignedIn = false;
+  const globalStatePath = path.join(codexHome, ".codex-global-state.json");
+  if (fs.existsSync(globalStatePath)) {
+    try {
+      const gs = JSON.parse(fs.readFileSync(globalStatePath, "utf8"));
+      const owner = gs && gs["electron-renderer-content-owner"];
+      if (typeof owner === "string" && owner.length > 0 && owner !== "signed-out") {
+        ownerSignedIn = true;
+      }
+    } catch {}
+  }
+
+  return {
+    loggedIn: Boolean(hasAuthFile || ownerSignedIn),
+    loggedInEmail,
+  };
+}
+
 function focusWindowByUserDataDir(userDataDir) {
   return new Promise((resolve) => {
     const escaped = userDataDir.replace(/'/g, "''");
     const ps = [
-      "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class Win32Focus { [DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(IntPtr hWnd); [DllImport(\"user32.dll\")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow); }';",
+      "Add-Type -TypeDefinition 'using System; using System.Text; using System.Runtime.InteropServices; public class Win32Focus { public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam); [DllImport(\"user32.dll\")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam); [DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid); [DllImport(\"user32.dll\")] public static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int maxCount); [DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(IntPtr hWnd); [DllImport(\"user32.dll\")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow); public static bool FocusForPid(uint targetPid) { IntPtr found = IntPtr.Zero; EnumWindows((hWnd, lParam) => { uint pid; GetWindowThreadProcessId(hWnd, out pid); if (pid == targetPid) { var sb = new StringBuilder(128); GetWindowText(hWnd, sb, 128); string t = sb.ToString(); if (t == \"ChatGPT\" || t.StartsWith(\"ChatGPT\") || t.StartsWith(\"Codex\")) { found = hWnd; return false; } } return true; }, IntPtr.Zero); if (found != IntPtr.Zero) { ShowWindowAsync(found, 5); ShowWindowAsync(found, 9); SetForegroundWindow(found); return true; } return false; } }';",
       `$procs = Get-CimInstance Win32_Process -Filter "Name='ChatGPT.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine -notlike '*--type=*' -and $_.CommandLine -like '*${escaped}*' };`,
       "$focused = $false;",
       "foreach ($c in $procs) {",
-      "  $gp = Get-Process -Id $c.ProcessId -ErrorAction SilentlyContinue;",
-      "  if ($gp -and $gp.MainWindowHandle -ne 0) {",
-      "    [Win32Focus]::ShowWindowAsync($gp.MainWindowHandle, 9) | Out-Null;",
-      "    [Win32Focus]::SetForegroundWindow($gp.MainWindowHandle) | Out-Null;",
-      "    $focused = $true; break;",
-      "  }",
+      "  if ([Win32Focus]::FocusForPid([uint32]$c.ProcessId)) { $focused = $true; break; }",
       "}",
       "if ($focused) { 'FOCUSED' } else { 'NOT_FOUND' }",
     ].join(" ");
-    execFile("powershell.exe", ["-NoProfile", "-Command", ps], { timeout: 4500 }, (_err, stdout) => {
+    execFile("powershell.exe", ["-NoProfile", "-Command", ps], { timeout: 6000 }, (_err, stdout) => {
       resolve(String(stdout || "").includes("FOCUSED"));
     });
   });
@@ -358,14 +460,17 @@ async function launchOrFocusDot(email) {
     return { ok: true, action: "focused" };
   }
   clipboard.writeText(email);
+  const apiKey = await resolveCodexLbApiKey();
+  const childEnv = {
+    ...process.env,
+    CODEX_HOME: codexHome,
+    CODEX_ELECTRON_USER_DATA_PATH: userData,
+  };
+  if (apiKey) childEnv.CODEX_LB_API_KEY = apiKey;
   const child = spawn(DESKTOP_EXE, [`--user-data-dir=${userData}`], {
     detached: true,
     stdio: "ignore",
-    env: {
-      ...process.env,
-      CODEX_HOME: codexHome,
-      CODEX_ELECTRON_USER_DATA_PATH: userData,
-    },
+    env: childEnv,
   });
   child.unref();
   return { ok: true, action: "launched" };
@@ -383,7 +488,11 @@ async function buildSnapshot() {
     const meta = studioState.metaByEmail[email] || {};
     const folder = profileFolderName(email);
     const isRunning = runningProcs.some((p) => String(p.cmd || "").toLowerCase().includes(folder.toLowerCase()));
-    const hasSession = fs.existsSync(path.join(userData, "Default", "Network", "Cookies"));
+    const authInfo = inspectProfileAuth(codexHome);
+    const hasSession = authInfo.loggedIn;
+    const emailMismatch = Boolean(
+      authInfo.loggedInEmail && authInfo.loggedInEmail.toLowerCase() !== email.toLowerCase()
+    );
     const hasCreds = fs.existsSync(path.join(codexHome, ".credentials.json"));
     const poolMode = readPoolMode(codexHome);
 
@@ -402,6 +511,9 @@ async function buildSnapshot() {
       resetAtSecondary: acc.resetAtSecondary || null,
       isRunning,
       hasSession,
+      loggedIn: authInfo.loggedIn,
+      loggedInEmail: authInfo.loggedInEmail,
+      emailMismatch,
       hasCreds,
       poolMode,
     };
@@ -537,6 +649,39 @@ ipcMain.handle("studio:start5hTimers", async () => {
   } catch (err) {
     return { ok: false, error: String(err) };
   }
+});
+
+ipcMain.handle("studio:startCodexLb", async () => {
+  try {
+    const check = await fetch(`${CODEX_LB_URL}/health/ready`);
+    if (check.ok) return { ok: true, alreadyRunning: true };
+  } catch {}
+
+  const candidates = [
+    path.join(process.env.LOCALAPPDATA || path.join(HOME_DIR, "AppData", "Local"), "Programs", "DockerDesktop", "Docker Desktop.exe"),
+    "C:\\Program Files\\Docker\\Docker\\Docker Desktop.exe",
+  ];
+  const dockerExe = candidates.find((p) => fs.existsSync(p));
+  if (!dockerExe) {
+    return { ok: false, error: "No se encontró Docker Desktop.exe" };
+  }
+
+  return new Promise((resolve) => {
+    const escaped = dockerExe.replace(/'/g, "''");
+    const ps = [
+      "$running = Get-Process -Name 'com.docker.backend' -ErrorAction SilentlyContinue;",
+      "if (-not $running) {",
+      "  wsl --shutdown 2>$null | Out-Null;",
+      "  Start-Sleep -Seconds 2;",
+      `  Start-Process -FilePath 'explorer.exe' -ArgumentList '"${escaped}"';`,
+      "}",
+      "'STARTED'",
+    ].join(" ");
+    execFile("powershell.exe", ["-NoProfile", "-Command", ps], { timeout: 15000 }, (err) => {
+      if (err) return resolve({ ok: false, error: String(err) });
+      resolve({ ok: true, starting: true });
+    });
+  });
 });
 
 ipcMain.handle("studio:reauthAccount", async (_e, accountId, email) => {
